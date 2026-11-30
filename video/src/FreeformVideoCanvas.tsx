@@ -87,7 +87,10 @@ export interface FreeformVideoProps {
   audioFile?: string;
   audioVolume?: number;
   subtitles?: string;
+  showSubtitlesOverlay?: boolean;
   chapterTitle?: string;
+  showChapterBadge?: boolean;
+  showProgressBar?: boolean;
   globalStyle?: {
     fontFamily?: string;
     primaryColor?: string;
@@ -708,7 +711,10 @@ export const FreeformVideoCanvas: React.FC<FreeformVideoProps> = ({
   audioFile,
   audioVolume = 0.65,
   subtitles,
+  showSubtitlesOverlay = false,
   chapterTitle,
+  showChapterBadge = false,
+  showProgressBar = false,
   globalStyle,
   colorPalette,
   transitions,
@@ -831,18 +837,18 @@ export const FreeformVideoCanvas: React.FC<FreeformVideoProps> = ({
         }}
       />
 
-      {/* Active Scene Elements with Cinematic Camera Push */}
+      {/* Active Scene Elements with Dynamic AI Layout */}
       <AbsoluteFill
         style={{
           opacity: sceneOpacity,
           transform: `scale(${cameraScale})`,
           display: 'flex',
-          flexDirection: 'column',
+          flexDirection: activeScene.layout === 'split-stage' ? 'row' : 'column',
           alignItems: 'center',
           justifyContent: 'center',
           textAlign: 'center',
-          padding: '80px 100px 140px 100px',
-          gap: 24,
+          padding: activeScene.containerStyle?.padding || (activeScene.layout === 'split-stage' ? '60px 80px' : '50px 80px'),
+          gap: activeScene.layout === 'split-stage' ? 48 : 24,
           ...activeScene.containerStyle,
         }}
       >
@@ -853,8 +859,8 @@ export const FreeformVideoCanvas: React.FC<FreeformVideoProps> = ({
         ))}
       </AbsoluteFill>
 
-      {/* Chapter Title Badge */}
-      {chapterTitle && (
+      {/* Optional Chapter Title Badge (Only when explicitly enabled by AI or user) */}
+      {showChapterBadge && chapterTitle && (
         <div
           style={{
             position: 'absolute',
@@ -886,8 +892,8 @@ export const FreeformVideoCanvas: React.FC<FreeformVideoProps> = ({
         </div>
       )}
 
-      {/* Subtitles / Narration Banner */}
-      {subtitles && (
+      {/* Optional Subtitles Banner (Only when explicitly enabled by AI or user) */}
+      {showSubtitlesOverlay && subtitles && (
         <div
           style={{
             position: 'absolute',
@@ -922,26 +928,28 @@ export const FreeformVideoCanvas: React.FC<FreeformVideoProps> = ({
         </div>
       )}
 
-      {/* Bottom Progress Bar */}
-      <div
-        style={{
-          position: 'absolute',
-          bottom: 0,
-          left: 0,
-          right: 0,
-          height: 8,
-          backgroundColor: 'rgba(255,255,255,0.08)',
-          zIndex: 20,
-        }}
-      >
+      {/* Optional Bottom Progress Bar (Only when explicitly enabled) */}
+      {showProgressBar && (
         <div
           style={{
-            height: '100%',
-            width: `${progressTotal}%`,
-            backgroundColor: glowColor,
+            position: 'absolute',
+            bottom: 0,
+            left: 0,
+            right: 0,
+            height: 8,
+            backgroundColor: 'rgba(255,255,255,0.08)',
+            zIndex: 20,
           }}
-        />
-      </div>
+        >
+          <div
+            style={{
+              height: '100%',
+              width: `${progressTotal}%`,
+              backgroundColor: glowColor,
+            }}
+          />
+        </div>
+      )}
 
       {/* Optional In-Canvas Audio fallback */}
       {audioFile && <Audio src={staticFile(audioFile)} volume={audioVolume} />}

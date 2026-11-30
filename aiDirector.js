@@ -5,9 +5,9 @@ const DIRECTOR_MODEL = 'gemini-3.5-flash';
 
 /**
  * AI Director:
- * 1. Understands user vision & intent without constraints.
+ * 1. Understands user vision & intent with total creative freedom.
  * 2. Isolates spoken dialogue (NEVER speaks instructions).
- * 3. Authors high-end cinematic visual storyboard & scene-by-scene cinematography descriptions.
+ * 3. Authors unconstrained, bespoke visual cinematography (NO hardcoded frames or fixed corner boxes).
  * 4. Auto-matches and selects authentic background music from curated audio library.
  */
 export async function directVideoPrompt({
@@ -29,20 +29,18 @@ Read and deeply understand the user's freeform prompt. Break it down into:
    - If user gave specific quotes or dialogue, extract and polish ONLY those exact spoken words.
    - If user gave a topic or concept, write a punchy, broadcast-ready spoken script in natural human conversational English.
 
-2. DETAILED SCENE-BY-SCENE CINEMATOGRAPHY & VISUAL DESCRIPTIONS:
-   - For the whole video, author a vivid "visualStoryboard" explaining the cinematic arc, camera direction, lighting, and mood.
-   - Design 2 to 4 visually DISTINCT, dynamic scenes.
-   - DO NOT follow dry, generic templates or dummy placeholders!
+2. TOTAL CANVAS FREEDOM & BESPOKE SCENE CINEMATOGRAPHY:
+   - The entire 16:9 canvas is completely open for your visual direction.
+   - There are NO fixed corner title badges, NO fixed upper-left tags, and NO static bottom subtitle bars.
+   - DO NOT follow a repetitive template or slap repetitive corner pill badges in every scene!
+   - Design 2 to 4 visually DISTINCT, dynamic scenes where each cut feels bespoke:
+     * "kinetic-hero": High-impact bold kinetic typography centered with split gradient fills, glowing underline, and dynamic audio visualizer frequency bars.
+     * "split-stage": Two-column asymmetric balance (e.g. Left: bold message / quote; Right: visualizer / stats).
+     * "quote-card": Floating frosted glassmorphism card centered with breathing room and ambient particle motes.
+     * "metric-grid": Clean split KPI milestone cards (e.g. "100M+ Streams", "DEF JAM SIGNING", "#1 BILLBOARD").
+     * "story-bullets": Staggered takeaway cards with neon diamond markers.
    - For EVERY SINGLE SCENE, you MUST provide a detailed "sceneDescription":
      * Explain precisely what is visually happening on screen: camera movement (e.g. "Slow cinematic push-in towards center", "Lateral drift across neon city bokeh"), background atmosphere, volumetric lighting, particle effects, and how graphics enter and interact.
-     * Describe the exact visual metaphor or focal graphics.
-   - Utilize advanced motion elements:
-     * "kinetic-title": Giant bold kinetic typography with split gradient fills, glowing underline, and secondary descriptive subtitle.
-     * "audio-visualizer": 32-bar pulsing neon equalizer frequency bars reacting to the beat.
-     * "quote-card": Frosted glassmorphism card with glowing quotation icon ("), author tag, and crisp italic text.
-     * "metric-grid": Split KPI cards with glowing numbers (e.g. "100M+ Streams", "DEF JAM SIGNING", "#1 BILLBOARD").
-     * "story-bullets": Staggered key takeaway cards with neon diamond markers.
-     * "badge": Sleek uppercase neon pill badge.
 
 3. SOUND DESIGN & BACKGROUND MUSIC SELECTION:
    - Determine the exact musical genre: "trap" | "cinematic" | "lofi" | "synthwave" | "inspiring".
@@ -58,7 +56,7 @@ Read and deeply understand the user's freeform prompt. Break it down into:
 JSON SCHEMA:
 {
   "title": "Short Punchy Title (e.g. Nasty C: Durban to Global Fame)",
-  "visualStoryboard": "Cinematic Director Breakdown: Scene 1 opens with camera pushing into a neon kinetic title with 32-bar trap 808 audio visualizers pulsing in cyan and gold. Scene 2 transitions into a floating frosted glassmorphism quote card with Nasty C's words. Scene 3 unveils a high-energy metric grid celebrating his global streaming milestones.",
+  "visualStoryboard": "Cinematic Director Breakdown: Scene 1 opens with camera pushing into a neon kinetic title with 32-bar trap 808 audio visualizers pulsing in cyan and gold. Scene 2 transitions into a floating frosted glassmorphism quote card with personal reflections. Scene 3 unveils a high-energy metric grid celebrating international milestones.",
   "voiceoverScript": "The exact polished words that will be spoken aloud by the voice actor. No instructions or labels.",
   "subtitles": "Short on-screen caption string for viewers",
   "suggestedVoice": "Charon" (for deep/serious/doc) | "Puck" (energetic/youthful) | "Kore" (warm female) | "Fenrir" (dramatic/bold) | "Aoede" (smooth) | "Leda" (calm),
@@ -80,7 +78,7 @@ JSON SCHEMA:
     {
       "durationRatio": 1,
       "layout": "kinetic-hero",
-      "sceneDescription": "Moody Durban coastal nightscape with deep midnight-indigo atmosphere and warm sodium-vapor glow. The camera executes a slow cinematic push-in towards a bold split-gradient kinetic headline 'DURBAN TO DEF JAM'. Beneath the title, a 32-bar neon cyan audio equalizer visualizer pulses dynamically with the 808 sub-bass.",
+      "sceneDescription": "Moody coastal nightscape with deep midnight-indigo atmosphere and warm sodium-vapor glow. The camera executes a slow cinematic push-in towards a bold split-gradient kinetic headline. Beneath the title, a 32-bar neon cyan audio equalizer visualizer pulses dynamically with the 808 sub-bass.",
       "background": {
         "css": "radial-gradient(circle at 60% 30%, rgba(56,189,248,0.28) 0%, transparent 60%), radial-gradient(circle at 20% 80%, rgba(251,191,36,0.18) 0%, transparent 50%), #07080d",
         "particleType": "circles"
@@ -93,22 +91,16 @@ JSON SCHEMA:
       },
       "elements": [
         {
-          "type": "badge",
-          "content": "ORIGIN STORY",
-          "style": { "fontSize": 18, "fontWeight": 800, "color": "#38bdf8", "border": "1.5px solid #38bdf8", "padding": "6px 22px", "borderRadius": 999, "backgroundColor": "rgba(56,189,248,0.1)" },
-          "animation": { "type": "pop", "delayFrames": 0 }
-        },
-        {
           "type": "kinetic-title",
           "content": "DURBAN TO DEF JAM",
           "subcontent": "From South African cyphers to world stages.",
           "accentColor": "#38bdf8",
-          "animation": { "type": "slide-up", "delayFrames": 3 }
+          "animation": { "type": "slide-up", "delayFrames": 2 }
         },
         {
           "type": "audio-visualizer",
           "accentColor": "#38bdf8",
-          "animation": { "type": "fade", "delayFrames": 6 }
+          "animation": { "type": "fade", "delayFrames": 5 }
         }
       ]
     },
@@ -150,12 +142,6 @@ JSON SCHEMA:
       },
       "elements": [
         {
-          "type": "badge",
-          "content": "GLOBAL IMPACT",
-          "style": { "fontSize": 18, "fontWeight": 800, "color": "#a855f7", "border": "1.5px solid #a855f7", "padding": "6px 22px", "borderRadius": 999, "backgroundColor": "rgba(168,85,247,0.1)" },
-          "animation": { "type": "pop", "delayFrames": 0 }
-        },
-        {
           "type": "metric-grid",
           "metrics": [
             { "value": "100M+", "label": "Global Streams" },
@@ -163,7 +149,7 @@ JSON SCHEMA:
             { "value": "#1", "label": "Billboard Chart" }
           ],
           "accentColor": "#a855f7",
-          "animation": { "type": "slide-up", "delayFrames": 4 }
+          "animation": { "type": "slide-up", "delayFrames": 3 }
         }
       ]
     }
@@ -246,7 +232,7 @@ function createFallbackDirectorPlan(prompt, durationSeconds) {
   return {
     title,
     visualStoryboard:
-      'Cinematic Director Storyboard: Scene 1 pushes camera into a high-impact kinetic title with 32-bar audio visualizer frequency bars dancing in cyan and gold. Scene 2 transitions into a floating frosted glassmorphism quote card displaying personal words and reflections. Scene 3 unveils a glowing metric grid showcasing milestone metrics.',
+      'Cinematic Director Storyboard: Scene 1 opens with a dramatic full-screen kinetic headline and pulsing 32-bar audio equalizer visualizers reacting to the 808 beat. Scene 2 transitions into a floating frosted glassmorphism quote card displaying personal words with volumetric warmth. Scene 3 unveils a glowing 3-column metric grid celebrating milestone achievements.',
     voiceoverScript: extractedQuote,
     subtitles: extractedQuote,
     suggestedVoice: 'Charon',
@@ -274,22 +260,16 @@ function createFallbackDirectorPlan(prompt, durationSeconds) {
         decorations: { glowColor: '#38bdf8', gridOpacity: 0.55, showVisualizer: true, cameraMotion: 'push' },
         elements: [
           {
-            type: 'badge',
-            content: 'SPOTLIGHT',
-            style: { fontSize: 18, fontWeight: 800, color: '#38bdf8', border: '1.5px solid #38bdf8', padding: '6px 20px', borderRadius: 999, backgroundColor: 'rgba(56,189,248,0.1)' },
-            animation: { type: 'pop', delayFrames: 0 },
-          },
-          {
             type: 'kinetic-title',
             content: isNastyC ? 'DURBAN TO DEF JAM' : title.toUpperCase(),
             subcontent: isNastyC ? 'From South African cyphers to world stages.' : 'Crafted with bespoke cinematic motion design.',
             accentColor: '#38bdf8',
-            animation: { type: 'slide-up', delayFrames: 3 },
+            animation: { type: 'slide-up', delayFrames: 2 },
           },
           {
             type: 'audio-visualizer',
             accentColor: '#38bdf8',
-            animation: { type: 'fade', delayFrames: 6 },
+            animation: { type: 'fade', delayFrames: 5 },
           },
         ],
       },
@@ -325,12 +305,6 @@ function createFallbackDirectorPlan(prompt, durationSeconds) {
         decorations: { glowColor: '#a855f7', gridOpacity: 0.55, cameraMotion: 'push' },
         elements: [
           {
-            type: 'badge',
-            content: 'GLOBAL IMPACT',
-            style: { fontSize: 18, fontWeight: 800, color: '#a855f7', border: '1.5px solid #a855f7', padding: '6px 22px', borderRadius: 999, backgroundColor: 'rgba(168,85,247,0.1)' },
-            animation: { type: 'pop', delayFrames: 0 },
-          },
-          {
             type: 'metric-grid',
             metrics: [
               { value: '100M+', label: 'Global Streams' },
@@ -338,7 +312,7 @@ function createFallbackDirectorPlan(prompt, durationSeconds) {
               { value: '#1', label: 'Billboard Chart' },
             ],
             accentColor: '#a855f7',
-            animation: { type: 'slide-up', delayFrames: 4 },
+            animation: { type: 'slide-up', delayFrames: 3 },
           },
         ],
       },

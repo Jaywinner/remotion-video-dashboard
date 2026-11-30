@@ -328,8 +328,11 @@ async function runVideoJob(jobId, body) {
 
         const chapterProps = {
           durationSeconds: chapterDuration,
-          subtitles: chapter.narration,
+          showChapterBadge: Boolean(plan.showChapterBadge),
+          showSubtitlesOverlay: Boolean(plan.showSubtitlesOverlay),
+          showProgressBar: Boolean(plan.showProgressBar),
           chapterTitle: `${chapter.title}`,
+          subtitles: chapter.narration,
           globalStyle: plan.globalStyle || { primaryColor: '#38bdf8' },
           scenes: [
             {
@@ -487,8 +490,11 @@ async function runVideoJob(jobId, body) {
 
     const finalCanvasProps = {
       durationSeconds: calculatedDuration,
-      subtitles: plan.subtitles || plan.voiceoverScript,
+      showChapterBadge: Boolean(plan.showChapterBadge),
+      showSubtitlesOverlay: Boolean(plan.showSubtitlesOverlay),
+      showProgressBar: Boolean(plan.showProgressBar),
       chapterTitle: plan.title,
+      subtitles: plan.subtitles || plan.voiceoverScript,
       globalStyle: plan.globalStyle || { primaryColor: '#38bdf8' },
       colorPalette: plan.colorPalette,
       transitions: plan.transitionEffects,
