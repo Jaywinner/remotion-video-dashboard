@@ -8,14 +8,14 @@ const AUDIO_LIB_DIR = path.join(VIDEO_DIR, 'public', 'audio', 'library');
 
 export const CURATED_TRACKS = [
   {
-    id: 'trap-hiphop',
-    name: 'Durban 808 Trap & Hip-Hop Beat',
-    genre: 'trap',
-    bpm: 88,
+    id: 'lofi-chill',
+    name: 'Lofi Parisian Café & Chill',
+    genre: 'lofi',
+    bpm: 78,
     scale: 'minor',
-    tags: ['trap', 'hiphop', 'rap', 'nasty c', '808', 'urban', 'beat', 'durban', 'drill', 'hype'],
-    description: 'Punchy 808 sub-bass, rapid trap hi-hat rolls, crisp clap, and dark minor bell chords.',
-    filename: 'trap-hiphop.wav',
+    tags: ['paris', 'france', 'europe', 'travel', 'living', 'lifestyle', 'morning', 'coffee', 'cafe', 'bistro', 'walk', 'vlog', 'peaceful', 'lofi', 'chill', 'relax', 'calm', 'study', 'night', 'ambient', 'acoustic', 'vintage', 'warm'],
+    description: 'Warm vintage Rhodes 7th chords, relaxed vinyl groove, and smooth acoustic kick-snare.',
+    filename: 'lofi-chill.wav',
   },
   {
     id: 'cinematic-doc',
@@ -23,29 +23,9 @@ export const CURATED_TRACKS = [
     genre: 'cinematic',
     bpm: 95,
     scale: 'minor',
-    tags: ['documentary', 'cinema', 'drama', 'history', 'story', 'epic', 'orchestra', 'serious', 'journey'],
+    tags: ['documentary', 'cinema', 'drama', 'history', 'story', 'epic', 'orchestra', 'serious', 'journey', 'life', 'film', 'monument', 'culture'],
     description: 'Deep orchestral sub impacts, sweeping documentary strings, and tense cinematic pulse.',
     filename: 'cinematic-doc.wav',
-  },
-  {
-    id: 'lofi-chill',
-    name: 'Lofi Midnight Boom-Bap',
-    genre: 'lofi',
-    bpm: 78,
-    scale: 'minor',
-    tags: ['lofi', 'chill', 'relax', 'calm', 'study', 'night', 'coffee', 'vintage', 'ambient'],
-    description: 'Warm vintage Rhodes 7th chords, relaxed vinyl groove, and smooth acoustic kick-snare.',
-    filename: 'lofi-chill.wav',
-  },
-  {
-    id: 'cyber-synth',
-    name: 'Neon Cyber Synthwave',
-    genre: 'synthwave',
-    bpm: 120,
-    scale: 'minor',
-    tags: ['synthwave', 'cyber', 'tech', 'future', 'neon', 'coding', 'ai', 'retro', 'electronic'],
-    description: 'Driving 16th-note analog bass arpeggios, retro neon brass leads, and electro drums.',
-    filename: 'cyber-synth.wav',
   },
   {
     id: 'uplifting-inspire',
@@ -53,30 +33,71 @@ export const CURATED_TRACKS = [
     genre: 'inspiring',
     bpm: 105,
     scale: 'major',
-    tags: ['inspire', 'growth', 'business', 'success', 'winning', 'life', 'journey', 'piano', 'hope'],
+    tags: ['inspire', 'growth', 'business', 'success', 'winning', 'life', 'journey', 'piano', 'hope', 'lifestyle', 'travel', 'beauty', 'dreams', 'sunshine', 'future', 'happy'],
     description: 'Optimistic piano arpeggio progression, warm harmonic bassline, and subtle rhythm.',
     filename: 'uplifting-inspire.wav',
+  },
+  {
+    id: 'cyber-synth',
+    name: 'Neon Cyber Synthwave',
+    genre: 'synthwave',
+    bpm: 120,
+    scale: 'minor',
+    tags: ['synthwave', 'cyber', 'tech', 'future', 'neon', 'coding', 'ai', 'retro', 'electronic', 'developer', 'code', 'software'],
+    description: 'Driving 16th-note analog bass arpeggios, retro neon brass leads, and electro drums.',
+    filename: 'cyber-synth.wav',
+  },
+  {
+    id: 'trap-hiphop',
+    name: 'Durban 808 Trap & Hip-Hop Beat',
+    genre: 'trap',
+    bpm: 88,
+    scale: 'minor',
+    tags: ['trap', 'hiphop', 'rap', 'nasty c', '808', 'urban', 'beat', 'durban', 'drill', 'hype', 'freestyle', 'cypher'],
+    description: 'Punchy 808 sub-bass, rapid trap hi-hat rolls, crisp clap, and dark minor bell chords.',
+    filename: 'trap-hiphop.wav',
   },
 ];
 
 /**
  * Intelligent Audio Track Matcher:
  * Reads prompt text and sound design specs to select the most fitting music track.
+ * Respects genre, topic, and subject matter without defaulting to hip-hop.
  */
 export function matchAudioTrack(promptText = '', soundSpec = {}) {
   const query = `${promptText} ${soundSpec.moodDescription || ''} ${soundSpec.genre || ''} ${soundSpec.beatStyle || ''}`.toLowerCase();
 
-  let bestTrack = CURATED_TRACKS[0]; // default trap/hiphop for rap/urban topics
+  // Pick an intelligent baseline track based on subject keywords
+  let defaultBaseline = CURATED_TRACKS[1]; // default to universal cinematic doc
+  if (/paris|travel|living|coffee|morning|vlog|relax|chill|quiet|cozy/i.test(query)) {
+    defaultBaseline = CURATED_TRACKS[0]; // lofi-chill
+  } else if (/tech|ai|code|software|cyber|future/i.test(query)) {
+    defaultBaseline = CURATED_TRACKS[3]; // cyber-synth
+  } else if (/rap|trap|hiphop|808|drill|hype|beat/i.test(query)) {
+    defaultBaseline = CURATED_TRACKS[4]; // trap-hiphop
+  } else if (/inspire|motivat|success|growth|dream/i.test(query)) {
+    defaultBaseline = CURATED_TRACKS[2]; // uplifting-inspire
+  }
+
+  let bestTrack = defaultBaseline;
   let maxScore = -1;
 
   for (const track of CURATED_TRACKS) {
     let score = 0;
+
+    // Explicit genre match from AI Director gets top priority
+    if (soundSpec.genre && soundSpec.genre.toLowerCase() === track.genre.toLowerCase()) {
+      score += 25;
+    }
+
+    // Match keywords from tags
     for (const tag of track.tags) {
       if (query.includes(tag)) {
-        score += tag === 'nasty c' || tag === 'trap' || tag === 'documentary' ? 4 : 2;
+        score += 4;
       }
     }
-    if (soundSpec.scale && soundSpec.scale === track.scale) score += 1;
+
+    if (soundSpec.scale && soundSpec.scale === track.scale) score += 2;
     if (soundSpec.tempoBpm && Math.abs(soundSpec.tempoBpm - track.bpm) < 20) score += 2;
 
     if (score > maxScore) {

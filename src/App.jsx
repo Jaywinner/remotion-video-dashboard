@@ -37,7 +37,7 @@ export default function App() {
 
   // Creative Prompt State
   const [prompt, setPrompt] = useState(
-    'Make a documentary video about Nasty C walking through Durban and reflecting on his journey to global fame. Have the narrator say: "I always knew the music was bigger than the city. From Durban to the world, lyricism was the only ticket." Make the mood dark and neon, and use my uploaded beat.'
+    'Living in Paris: Romanticizing the small everyday moments, from the morning walk along the Seine to the aroma of espresso in a quiet corner bistro.'
   );
 
   // Video Settings
@@ -629,7 +629,7 @@ export default function App() {
                   rows={4}
                   value={prompt}
                   onChange={(e) => setPrompt(e.target.value)}
-                  placeholder="Explain your vision freely: e.g. 'A high-energy video about Nasty C starting in Durban, entering the mainstream and signing to Def Jam. Have the narrator say: «I always knew the music was bigger than the city» and list his milestone tracks. Use my uploaded beat.'"
+                  placeholder="Explain any vision freely: e.g. 'A cinematic video about living in Paris and romanticizing everyday morning moments', 'A high-tech deep dive into AI agent swarms', 'Documentary on ancient Rome', 'My bodybuilding journey'..."
                   required
                 />
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 }}>
