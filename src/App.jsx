@@ -55,6 +55,8 @@ export default function App() {
   const [remixVideoTitle, setRemixVideoTitle] = useState('');
 
   // Uploaded Music State
+  const [curatedTracks, setCuratedTracks] = useState([]);
+  const [selectedTrackId, setSelectedTrackId] = useState('');
   const [uploadedAudio, setUploadedAudio] = useState(null);
   const [isUploadingAudio, setIsUploadingAudio] = useState(false);
   const [bgMusicVolume, setBgMusicVolume] = useState(0.22);
@@ -90,6 +92,15 @@ export default function App() {
   }, [apiKey]);
 
   useEffect(() => {
+    fetch('/api/audio-tracks')
+      .then((res) => res.json())
+      .then((data) => {
+        if (Array.isArray(data.tracks)) {
+          setCuratedTracks(data.tracks);
+        }
+      })
+      .catch(() => {});
+
     fetch('/api/health', { signal: AbortSignal.timeout(4000) })
       .then((res) => setServerOnline(res.ok))
       .catch(() => setServerOnline(false));
@@ -266,6 +277,9 @@ export default function App() {
       setRemixVideoTitle(data.plan.title || '');
       if (data.plan.suggestedVoice) setSelectedVoice(data.plan.suggestedVoice);
       if (data.plan.suggestedTone) setVoiceStyle(data.plan.suggestedTone);
+      if (data.plan.soundDesign?.matchedTrack?.id) {
+        setSelectedTrackId(data.plan.soundDesign.matchedTrack.id);
+      }
 
       addLog(`✓ Analysis complete: Speech, background audio & visual scenes ready!`, 'ok');
     } catch (err) {
@@ -327,6 +341,7 @@ export default function App() {
         voice: selectedVoice,
         voiceStyle,
         uploadedAudioPath: uploadedAudio?.path || null,
+        selectedTrackId: selectedTrackId || directorPlan?.soundDesign?.matchedTrack?.id || null,
         bgMusicVolume: Number(bgMusicVolume),
         quality: renderQuality,
         reviewedPlan: planToSend,
@@ -514,6 +529,9 @@ export default function App() {
     setDurationMode(vid.mode === 'longform' ? 'long' : 'short');
 
     // 9. Audio
+    const restoredTrackId = vid.matchedTrack?.id || vid.plan?.soundDesign?.matchedTrack?.id;
+    if (restoredTrackId) setSelectedTrackId(restoredTrackId);
+
     if (vid.uploadedAudioPath) {
       setUploadedAudio({
         path: vid.uploadedAudioPath,

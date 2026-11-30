@@ -1,5 +1,8 @@
 node_modules/
 dist/
 output/
+video/node_modules/
+video/public/audio/**/*.wav
+video/public/audio/*.wav
 .DS_Store
 .env

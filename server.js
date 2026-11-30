@@ -6,16 +6,18 @@ import { mkdir, readFile, writeFile } from 'fs/promises';
 import { join, dirname, extname } from 'path';
 import { randomUUID } from 'crypto';
 import { fileURLToPath } from 'url';
+import fs from 'fs';
 import { execSync } from 'child_process';
 import { bundle } from '@remotion/bundler';
 import { renderMedia, selectComposition } from '@remotion/renderer';
 import { synthesizeCustomAudio } from './soundGenerator.js';
+import { ensureAudioLibrary, matchAudioTrack, CURATED_TRACKS } from './audioLibrary.js';
 import { VOICES, VOICE_STYLES, generateVoiceover, generateMultiSpeakerVoiceover } from './ttsEngine.js';
 import { generateScript, parseNarrationTurns } from './scriptGenerator.js';
 import { directVideoPrompt } from './aiDirector.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const VIDEO_DIR = join(__dirname, '..', 'video');
+const VIDEO_DIR = fs.existsSync(join(__dirname, 'video')) ? join(__dirname, 'video') : join(__dirname, '..', 'video');
 const REMOTION_ENTRY = join(VIDEO_DIR, 'src', 'index.ts');
 const OUTPUT_DIR = join(__dirname, 'output');
 const UPLOADS_DIR = join(OUTPUT_DIR, 'uploads');
@@ -73,6 +75,7 @@ app.use(cors());
 app.use(express.json({ limit: '50mb' }));
 app.use('/videos', express.static(OUTPUT_DIR));
 app.use('/uploads', express.static(UPLOADS_DIR));
+app.use('/audio', express.static(join(VIDEO_DIR, 'public', 'audio')));
 
 const DIST_DIR = join(__dirname, 'dist');
 app.use(express.static(DIST_DIR));
@@ -241,6 +244,7 @@ async function runVideoJob(jobId, body) {
     voice = 'Charon',
     voiceStyle = 'storytelling and narrative',
     uploadedAudioPath,
+    selectedTrackId,
     bgMusicVolume = 0.22,
     // Longform options
     targetDurationMinutes = 5,
@@ -380,18 +384,8 @@ async function runVideoJob(jobId, body) {
 
         let chapterBgAudio = uploadedAudioPath || null;
         if (!chapterBgAudio) {
-          const chSynthPath = join(AUDIO_OUTPUT_DIR, `synth-${jobId}-ch${chapterNum}.wav`);
-          synthesizeCustomAudio({
-            spec: plan.soundDesign || {
-              tempoBpm: 105,
-              scale: 'minor',
-              beatStyle: 'cinematic-thud',
-              waveform: 'mixed',
-            },
-            durationSeconds: chapterDuration,
-            outputPath: chSynthPath,
-          });
-          chapterBgAudio = chSynthPath;
+          const matched = matchAudioTrack(prompt, plan.soundDesign);
+          chapterBgAudio = matched.filePath;
         }
 
         muxVideoWithAudio({
@@ -555,19 +549,26 @@ async function runVideoJob(jobId, body) {
     });
 
     let finalBgMusicPath = uploadedAudioPath || null;
+    let matchedTrackInfo = null;
+
     if (!finalBgMusicPath) {
-      const synthMusicPath = join(AUDIO_OUTPUT_DIR, `synth-${id.slice(0, 8)}.wav`);
-      synthesizeCustomAudio({
-        spec: plan.soundDesign || {
-          tempoBpm: 110,
-          scale: 'minor',
-          beatStyle: 'cinematic-thud',
-          waveform: 'mixed',
-        },
-        durationSeconds: calculatedDuration,
-        outputPath: synthMusicPath,
-      });
-      finalBgMusicPath = synthMusicPath;
+      if (selectedTrackId) {
+        const found = CURATED_TRACKS.find((t) => t.id === selectedTrackId);
+        if (found) {
+          const tPath = join(VIDEO_DIR, 'public', 'audio', 'library', found.filename);
+          finalBgMusicPath = tPath;
+          matchedTrackInfo = found;
+        }
+      }
+      if (!finalBgMusicPath && plan.soundDesign?.matchedTrack?.filePath) {
+        finalBgMusicPath = plan.soundDesign.matchedTrack.filePath;
+        matchedTrackInfo = plan.soundDesign.matchedTrack;
+      }
+      if (!finalBgMusicPath) {
+        const matched = matchAudioTrack(prompt, plan.soundDesign);
+        finalBgMusicPath = matched.filePath;
+        matchedTrackInfo = matched;
+      }
     }
 
     muxVideoWithAudio({
@@ -592,6 +593,7 @@ async function runVideoJob(jobId, body) {
       voice: chosenVoice,
       voiceStyle: chosenStyle,
       uploadedAudioPath: uploadedAudioPath || null,
+      matchedTrack: matchedTrackInfo || plan.soundDesign?.matchedTrack || null,
       plan,
       mode: 'prompt',
     };
@@ -622,6 +624,10 @@ async function runVideoJob(jobId, body) {
 
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', service: 'remotion-video-dashboard' });
+});
+
+app.get('/api/audio-tracks', (req, res) => {
+  res.json({ tracks: CURATED_TRACKS });
 });
 
 app.get('/api/voices', (req, res) => {
@@ -878,6 +884,8 @@ app.get('/api/jobs/:id/stream', (req, res) => {
     job.clients.delete(res);
   });
 });
+
+ensureAudioLibrary();
 
 app.listen(PORT, () => {
   console.log(`🎬 Remotion Video Dashboard API running on http://localhost:${PORT}`);
