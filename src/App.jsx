@@ -1,0 +1,1133 @@
+import React, { useEffect, useRef, useState } from 'react';
+
+const STORAGE_KEY = 'remotion_studio_gemini_key';
+
+function nowTime() {
+  return new Date().toLocaleTimeString([], { hour12: false });
+}
+
+const VOICES = [
+  { id: 'Charon', label: 'Charon', desc: 'Deep, authoritative male (documentary / narration)' },
+  { id: 'Puck', label: 'Puck', desc: 'Youthful, energetic male' },
+  { id: 'Kore', label: 'Kore', desc: 'Warm, friendly female' },
+  { id: 'Fenrir', label: 'Fenrir', desc: 'Bold, dramatic male' },
+  { id: 'Aoede', label: 'Aoede', desc: 'Smooth, elegant female' },
+  { id: 'Leda', label: 'Leda', desc: 'Calm, soothing female' },
+  { id: 'Orus', label: 'Orus', desc: 'Confident, clear male' },
+  { id: 'Zephyr', label: 'Zephyr', desc: 'Bright, cheerful neutral' },
+];
+
+const VOICE_STYLES = [
+  { id: 'storytelling and narrative', label: 'Storytelling & Narrative (Documentary)' },
+  { id: 'dramatic and intense', label: 'Dramatic & Intense' },
+  { id: 'energetic and excited', label: 'Energetic & Excited (Hype / Rap / Sports)' },
+  { id: 'warm and conversational', label: 'Warm & Conversational (Podcast)' },
+  { id: 'cheerful and friendly', label: 'Cheerful & Friendly' },
+  { id: 'calm and relaxed', label: 'Calm & Relaxed (Lofi / Chill)' },
+  { id: 'serious and professional', label: 'Serious & Professional' },
+];
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState('generator'); // 'generator' | 'editor'
+
+  const [serverOnline, setServerOnline] = useState(null);
+  const [apiKey, setApiKey] = useState(() => localStorage.getItem(STORAGE_KEY) || '');
+  const [showKey, setShowKey] = useState(false);
+  const [keyStatus, setKeyStatus] = useState({ state: 'idle', message: '' });
+
+  // Creative Prompt State
+  const [prompt, setPrompt] = useState(
+    'Make a documentary video about Nasty C walking through Durban and reflecting on his journey to global fame. Have the narrator say: "I always knew the music was bigger than the city. From Durban to the world, lyricism was the only ticket." Make the mood dark and neon, and use my uploaded beat.'
+  );
+
+  // Video Settings
+  const [selectedVoice, setSelectedVoice] = useState('Charon');
+  const [voiceStyle, setVoiceStyle] = useState('storytelling and narrative');
+  const [durationMode, setDurationMode] = useState('short'); // 'short' | 'long'
+  const [durationSeconds, setDurationSeconds] = useState(15);
+  const [targetDurationMinutes, setTargetDurationMinutes] = useState(5);
+  const [renderQuality, setRenderQuality] = useState('fast'); // 'fast' | 'high'
+
+  // Reviewed / Extracted Plan State
+  const [directorPlan, setDirectorPlan] = useState(null);
+  const [isPlanning, setIsPlanning] = useState(false);
+  const [editedVoiceoverScript, setEditedVoiceoverScript] = useState('');
+  const [remixVideoTitle, setRemixVideoTitle] = useState('');
+
+  // Uploaded Music State
+  const [uploadedAudio, setUploadedAudio] = useState(null);
+  const [isUploadingAudio, setIsUploadingAudio] = useState(false);
+  const [bgMusicVolume, setBgMusicVolume] = useState(0.22);
+
+  // Video Remix / Editor Tab State
+  const [uploadedVideoClip, setUploadedVideoClip] = useState(null);
+  const [isUploadingVideoClip, setIsUploadingVideoClip] = useState(false);
+  const [editVoiceoverText, setEditVoiceoverText] = useState('');
+  const [editStartSec, setEditStartSec] = useState(0);
+  const [editDurationSec, setEditDurationSec] = useState(15);
+  const [isEditingVideo, setIsEditingVideo] = useState(false);
+
+  // Render & Progress State
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [progressMessage, setProgressMessage] = useState('');
+  const [error, setError] = useState('');
+  const [logs, setLogs] = useState([]);
+  const [videos, setVideos] = useState([]);
+  const [activeVideo, setActiveVideo] = useState(null);
+
+  const eventSourceRef = useRef(null);
+  const verifyAbortRef = useRef(null);
+  const audioInputRef = useRef(null);
+  const videoInputRef = useRef(null);
+
+  function addLog(text, type = 'info') {
+    setLogs((prev) => [...prev.slice(-40), { time: nowTime(), text, type }]);
+  }
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEY, apiKey);
+  }, [apiKey]);
+
+  useEffect(() => {
+    fetch('/api/health', { signal: AbortSignal.timeout(4000) })
+      .then((res) => setServerOnline(res.ok))
+      .catch(() => setServerOnline(false));
+
+    fetch('/api/videos')
+      .then((res) => res.json())
+      .then((data) => {
+        if (Array.isArray(data.videos) && data.videos.length > 0) {
+          setVideos(data.videos);
+          setActiveVideo(data.videos[0]);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      eventSourceRef.current?.close();
+      verifyAbortRef.current?.abort();
+    };
+  }, []);
+
+  async function verifyApiKey(keyToTest = apiKey) {
+    if (!keyToTest || !keyToTest.trim()) {
+      const msg = 'Paste your Gemini API key first.';
+      setKeyStatus({ state: 'invalid', message: msg });
+      addLog(msg, 'err');
+      return false;
+    }
+
+    verifyAbortRef.current?.abort();
+    const controller = new AbortController();
+    verifyAbortRef.current = controller;
+    const timeoutId = setTimeout(() => controller.abort(), 10000);
+
+    setKeyStatus({ state: 'checking', message: 'Checking key...' });
+    addLog('Verifying Gemini API key...');
+
+    try {
+      const res = await fetch('/api/verify-key', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ apiKey: keyToTest.trim() }),
+        signal: controller.signal,
+      });
+      clearTimeout(timeoutId);
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.valid) {
+        const errMsg = data.error || `Verification failed (HTTP ${res.status}).`;
+        setKeyStatus({ state: 'invalid', message: errMsg });
+        addLog(`Key check failed: ${errMsg}`, 'err');
+        return false;
+      }
+
+      const okMsg = `Verified (${data.model} ready)`;
+      setKeyStatus({ state: 'valid', message: okMsg });
+      addLog(`✓ ${okMsg}`, 'ok');
+      return true;
+    } catch (err) {
+      clearTimeout(timeoutId);
+      const errMsg =
+        err.name === 'AbortError'
+          ? 'Timed out — check your internet connection.'
+          : err.message;
+      setKeyStatus({ state: 'invalid', message: errMsg });
+      addLog(`Key check error: ${errMsg}`, 'err');
+      return false;
+    }
+  }
+
+  // Handle Song / Music Upload
+  async function handleAudioUpload(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setIsUploadingAudio(true);
+    addLog(`Uploading audio: "${file.name}"...`);
+
+    const formData = new FormData();
+    formData.append('file', file);
+
+    try {
+      const res = await fetch('/api/upload-audio', {
+        method: 'POST',
+        body: formData,
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Failed to upload audio file');
+      }
+
+      setUploadedAudio(data);
+      addLog(`✓ Audio loaded: ${data.originalName} (${data.durationSeconds}s)`, 'ok');
+    } catch (err) {
+      addLog(`Audio upload error: ${err.message}`, 'err');
+      setError(err.message);
+    } finally {
+      setIsUploadingAudio(false);
+    }
+  }
+
+  function removeUploadedAudio() {
+    setUploadedAudio(null);
+    if (audioInputRef.current) audioInputRef.current.value = '';
+    addLog('Removed custom audio track.');
+  }
+
+  // Handle Video Clip Upload
+  async function handleVideoClipUpload(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setIsUploadingVideoClip(true);
+    addLog(`Uploading video clip: "${file.name}"...`);
+
+    const formData = new FormData();
+    formData.append('file', file);
+
+    try {
+      const res = await fetch('/api/upload-video', {
+        method: 'POST',
+        body: formData,
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Failed to upload video clip');
+      }
+
+      setUploadedVideoClip(data);
+      setEditDurationSec(data.durationSeconds || 15);
+      addLog(`✓ Video loaded: ${data.originalName} (${data.durationSeconds}s, ${data.width}x${data.height})`, 'ok');
+    } catch (err) {
+      addLog(`Video upload error: ${err.message}`, 'err');
+      setError(err.message);
+    } finally {
+      setIsUploadingVideoClip(false);
+    }
+  }
+
+  // AI Director: Parse Prompt, Extract Voiceover Speech, & Analyze Background Audio
+  async function handleAnalyzePrompt() {
+    if (!apiKey.trim()) {
+      setError('Please paste and verify your Gemini API key first.');
+      return;
+    }
+    if (!prompt.trim()) {
+      setError('Please enter your video idea or direction first.');
+      return;
+    }
+
+    setIsPlanning(true);
+    setError('');
+    addLog('AI Director: Reading prompt, analyzing speech, composing background audio & designing scenes...');
+
+    try {
+      const res = await fetch('/api/direct-prompt', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          apiKey: apiKey.trim(),
+          prompt: prompt.trim(),
+          durationSeconds: Number(durationSeconds),
+          isLongform: durationMode === 'long',
+          targetDurationMinutes: Number(targetDurationMinutes),
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok || !data.plan) {
+        throw new Error(data.error || 'Failed to extract video plan');
+      }
+
+      setDirectorPlan(data.plan);
+      setEditedVoiceoverScript(data.plan.voiceoverScript || '');
+      setRemixVideoTitle(data.plan.title || '');
+      if (data.plan.suggestedVoice) setSelectedVoice(data.plan.suggestedVoice);
+      if (data.plan.suggestedTone) setVoiceStyle(data.plan.suggestedTone);
+
+      addLog(`✓ Analysis complete: Speech, background audio & visual scenes ready!`, 'ok');
+    } catch (err) {
+      setError(err.message);
+      addLog(`Director error: ${err.message}`, 'err');
+    } finally {
+      setIsPlanning(false);
+    }
+  }
+
+  function cancelGeneration() {
+    eventSourceRef.current?.close();
+    setIsGenerating(false);
+    setProgressMessage('Cancelled by user.');
+    addLog('Cancelled by user.', 'err');
+  }
+
+  // Submit Video Generation Job
+  async function handleSubmit(e) {
+    if (e) e.preventDefault();
+    setError('');
+    setProgress(0);
+    setProgressMessage('');
+
+    if (!apiKey.trim()) {
+      setError('Enter your Gemini API key above to generate AI videos and voiceovers.');
+      return;
+    }
+    if (keyStatus.state !== 'valid') {
+      const ok = await verifyApiKey(apiKey);
+      if (!ok) {
+        setError('Your Gemini API key failed verification. Check the log below.');
+        return;
+      }
+    }
+
+    setIsGenerating(true);
+    setProgress(2);
+    setProgressMessage('Initializing production pipeline...');
+    addLog('Starting video generation...');
+
+    try {
+      let planToSend = directorPlan;
+      if (planToSend) {
+        planToSend = {
+          ...planToSend,
+          title: remixVideoTitle || planToSend.title,
+          voiceoverScript: editedVoiceoverScript || planToSend.voiceoverScript,
+          subtitles: editedVoiceoverScript || planToSend.subtitles,
+        };
+      }
+
+      const payload = {
+        mode: durationMode === 'long' ? 'longform' : 'prompt',
+        apiKey: apiKey.trim(),
+        prompt: prompt.trim(),
+        durationSeconds: Number(durationSeconds),
+        targetDurationMinutes: Number(targetDurationMinutes),
+        voice: selectedVoice,
+        voiceStyle,
+        uploadedAudioPath: uploadedAudio?.path || null,
+        bgMusicVolume: Number(bgMusicVolume),
+        quality: renderQuality,
+        reviewedPlan: planToSend,
+      };
+
+      const res = await fetch('/api/generate-video', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+
+      const data = await res.json();
+      if (!res.ok || !data.jobId) {
+        throw new Error(data.error || 'Failed to start video job.');
+      }
+
+      addLog(`Job ${data.jobId.slice(0, 8)} started. Streaming progress...`);
+      eventSourceRef.current?.close();
+      const es = new EventSource(`/api/jobs/${data.jobId}/stream`);
+      eventSourceRef.current = es;
+
+      let lastStage = '';
+      let lastLogAt = 0;
+      es.onmessage = (event) => {
+        const msg = JSON.parse(event.data);
+        if (typeof msg.progress === 'number') {
+          setProgress(Math.max(0, Math.min(100, msg.progress)));
+        }
+        if (msg.message) setProgressMessage(msg.message);
+
+        const now = Date.now();
+        if (
+          msg.message &&
+          (msg.stage !== lastStage || now - lastLogAt > 2000 || msg.status === 'done' || msg.status === 'error')
+        ) {
+          lastStage = msg.stage || lastStage;
+          lastLogAt = now;
+          addLog(msg.message, msg.status === 'done' ? 'ok' : msg.status === 'error' ? 'err' : 'info');
+        }
+
+        if (msg.status === 'done' && msg.video) {
+          setVideos((prev) => [msg.video, ...prev]);
+          setActiveVideo(msg.video);
+          setIsGenerating(false);
+          es.close();
+        } else if (msg.status === 'error') {
+          setError(msg.error || 'Video generation failed.');
+          setIsGenerating(false);
+          es.close();
+        }
+      };
+
+      es.onerror = () => {
+        const errMsg = 'Lost connection to render stream. Check server terminal.';
+        setError(errMsg);
+        addLog(errMsg, 'err');
+        setIsGenerating(false);
+        es.close();
+      };
+    } catch (err) {
+      setError(err.message);
+      addLog(err.message, 'err');
+      setIsGenerating(false);
+    }
+  }
+
+  // Edit / Remix an Existing Video or Uploaded Video Clip
+  async function handleEditVideoSubmit(e) {
+    if (e) e.preventDefault();
+    if (!uploadedVideoClip && !activeVideo) {
+      setError('Upload a video clip or select an existing video to edit.');
+      return;
+    }
+
+    const videoToEditPath = uploadedVideoClip?.path || activeVideo?.url?.replace('/videos/', 'output/');
+    setIsEditingVideo(true);
+    setError('');
+    addLog('Exporting video edit with voiceover & audio mix...');
+
+    try {
+      const res = await fetch('/api/edit-video', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          apiKey: apiKey.trim(),
+          videoPath: videoToEditPath,
+          voiceoverText: editVoiceoverText,
+          voice: selectedVoice,
+          voiceStyle,
+          bgMusicPath: uploadedAudio?.path || null,
+          bgMusicVolume: Number(bgMusicVolume),
+          startSec: Number(editStartSec) || 0,
+          durationSec: Number(editDurationSec) || 15,
+          title: `Remix: ${uploadedVideoClip?.originalName || activeVideo?.title || 'Video'}`,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok || !data.video) {
+        throw new Error(data.error || 'Failed to edit video');
+      }
+
+      setVideos((prev) => [data.video, ...prev]);
+      setActiveVideo(data.video);
+      addLog(`✓ Video remix exported: ${data.video.filename} (${data.video.durationSeconds}s)`, 'ok');
+    } catch (err) {
+      setError(err.message);
+      addLog(`Edit error: ${err.message}`, 'err');
+    } finally {
+      setIsEditingVideo(false);
+    }
+  }
+
+  // Load a video from history with ALL text details into the editor for remixing
+  function loadVideoIntoEditor(vid) {
+    if (!vid) return;
+    setActiveVideo(vid);
+
+    // 1. Recover the original prompt
+    const initialPrompt =
+      vid.prompt ||
+      vid.title ||
+      vid.props?.headline ||
+      vid.videoPlan?.title ||
+      'Video production';
+    setPrompt(initialPrompt);
+
+    // 2. Recover voiceover script
+    const script =
+      vid.voiceoverScript ||
+      vid.plan?.voiceoverScript ||
+      vid.props?.bullets ||
+      vid.props?.subtext ||
+      initialPrompt;
+    setEditedVoiceoverScript(script);
+
+    // 3. Recover title
+    const title = vid.title || vid.plan?.title || vid.props?.headline || 'Video Remix';
+    setRemixVideoTitle(title);
+
+    // 4. Recover sound design
+    const sound =
+      vid.plan?.soundDesign ||
+      vid.videoPlan?.soundDesign || {
+        moodDescription: 'Atmospheric cinematic soundtrack',
+        tempoBpm: 110,
+        scale: 'minor',
+        beatStyle: 'cinematic-thud',
+        waveform: 'mixed',
+      };
+
+    // 5. Recover scenes & badges
+    const scenes =
+      vid.plan?.scenes ||
+      vid.videoPlan?.scenes || [
+        {
+          durationRatio: 1,
+          chapterLabel: 'Main Scene',
+          elements: [
+            { type: 'badge', content: 'REMIX' },
+            { type: 'text', content: title },
+          ],
+        },
+      ];
+
+    // 6. Construct full editable directorPlan
+    const fullPlan = {
+      title,
+      voiceoverScript: script,
+      subtitles: vid.plan?.subtitles || script,
+      soundDesign: sound,
+      scenes,
+      chapters: vid.plan?.chapters || [],
+    };
+    setDirectorPlan(fullPlan);
+
+    // 7. Voice & Tone
+    if (vid.voice) setSelectedVoice(vid.voice);
+    if (vid.voiceStyle) setVoiceStyle(vid.voiceStyle);
+
+    // 8. Duration
+    if (vid.durationSeconds) {
+      setDurationSeconds(Math.min(60, vid.durationSeconds));
+    }
+    setDurationMode(vid.mode === 'longform' ? 'long' : 'short');
+
+    // 9. Audio
+    if (vid.uploadedAudioPath) {
+      setUploadedAudio({
+        path: vid.uploadedAudioPath,
+        originalName: 'Uploaded Music Track',
+        url: vid.uploadedAudioPath.replace(/.*uploads[/\\]/, '/uploads/'),
+      });
+    }
+
+    setActiveTab('generator');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    addLog(`✓ Loaded all text details for "${title}" for review & editing!`, 'ok');
+  }
+
+  return (
+    <div className="studio-shell">
+      <header className="studio-header">
+        <div>
+          <h1>AI Creative Video Studio</h1>
+          <p className="studio-subtitle">
+            Natural prompt understanding, Gemini 3.8 Flash TTS speech, AI background audio composition, and instant video remixing.
+          </p>
+        </div>
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          <span className="pill-badge">
+            {serverOnline === null
+              ? 'Backend: Checking...'
+              : serverOnline
+              ? 'Backend: Online ✓'
+              : 'Backend: Offline ✕'}
+          </span>
+          <span className="pill-badge">⚡ Instant Multi-Core Engine</span>
+        </div>
+      </header>
+
+      {/* TABS HEADER */}
+      <div className="tabs-bar">
+        <button
+          type="button"
+          className={`tab-btn ${activeTab === 'generator' ? 'active' : ''}`}
+          onClick={() => setActiveTab('generator')}
+        >
+          🎬 Creative Studio & Generator
+        </button>
+        <button
+          type="button"
+          className={`tab-btn ${activeTab === 'editor' ? 'active' : ''}`}
+          onClick={() => setActiveTab('editor')}
+        >
+          ✂️ Video Remix & Clip Editor
+        </button>
+      </div>
+
+      <main className="studio-grid">
+        <section className="panel">
+          {/* TAB 1: CREATIVE STUDIO GENERATOR */}
+          {activeTab === 'generator' && (
+            <form onSubmit={handleSubmit}>
+              {/* API Key */}
+              <div className="field">
+                <label htmlFor="gemini-api-key">Gemini API Key</label>
+                <div className="key-row">
+                  <input
+                    id="gemini-api-key"
+                    type={showKey ? 'text' : 'password'}
+                    value={apiKey}
+                    onChange={(e) => {
+                      setApiKey(e.target.value);
+                      if (keyStatus.state !== 'idle') setKeyStatus({ state: 'idle', message: '' });
+                    }}
+                    placeholder="AIza..."
+                    autoComplete="off"
+                    spellCheck={false}
+                  />
+                  <button type="button" className="btn btn-ghost" onClick={() => setShowKey((v) => !v)}>
+                    {showKey ? 'Hide' : 'Show'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    onClick={() => verifyApiKey(apiKey)}
+                    disabled={keyStatus.state === 'checking'}
+                  >
+                    {keyStatus.state === 'checking' ? 'Checking...' : 'Verify'}
+                  </button>
+                </div>
+                {keyStatus.state === 'valid' && <span className="key-status valid">✓ {keyStatus.message}</span>}
+                {keyStatus.state === 'invalid' && <span className="key-status invalid">✕ {keyStatus.message}</span>}
+              </div>
+
+              {/* Natural Creative Prompt (Editable) */}
+              <div className="field">
+                <label htmlFor="creative-prompt">Creative Director Prompt</label>
+                <textarea
+                  id="creative-prompt"
+                  rows={4}
+                  value={prompt}
+                  onChange={(e) => setPrompt(e.target.value)}
+                  placeholder="Explain your vision freely: e.g. 'A high-energy video about Nasty C starting in Durban, entering the mainstream and signing to Def Jam. Have the narrator say: «I always knew the music was bigger than the city» and list his milestone tracks. Use my uploaded beat.'"
+                  required
+                />
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 }}>
+                  <span className="hint">
+                    Type instructions, ideas, or exact speech in quotes — the AI isolates the spoken words and composes background audio.
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    style={{ fontSize: '0.8rem', padding: '4px 10px', color: '#38bdf8' }}
+                    onClick={handleAnalyzePrompt}
+                    disabled={isPlanning}
+                  >
+                    {isPlanning ? 'Analyzing...' : '🎯 Analyze & Review Plan'}
+                  </button>
+                </div>
+              </div>
+
+              {/* INTERACTIVE FULL PRODUCTION PLAN CARD (Editable details) */}
+              {directorPlan && (
+                <div className="plan-card">
+                  <div className="plan-header">
+                    <h3>🎯 Production Plan Details</h3>
+                    <span className="badge-tag">Review & Edit</span>
+                  </div>
+
+                  {/* Editable Title */}
+                  <div>
+                    <div className="plan-label">🎬 Video Title / Headline:</div>
+                    <input
+                      type="text"
+                      className="script-editor-box"
+                      value={remixVideoTitle || directorPlan.title || ''}
+                      onChange={(e) => setRemixVideoTitle(e.target.value)}
+                    />
+                  </div>
+
+                  {/* Editable Voiceover Script */}
+                  <div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                      <div className="plan-label" style={{ margin: 0 }}>
+                        🗣️ Extracted Voiceover Script (Only these words are spoken aloud):
+                      </div>
+                      <span className="badge-tag">
+                        {(editedVoiceoverScript || '').split(/\s+/).filter(Boolean).length} words · ~
+                        {Math.ceil((editedVoiceoverScript || '').split(/\s+/).filter(Boolean).length / 2.5)}s
+                      </span>
+                    </div>
+                    <textarea
+                      className="script-editor-box"
+                      rows={4}
+                      value={editedVoiceoverScript}
+                      onChange={(e) => setEditedVoiceoverScript(e.target.value)}
+                    />
+                    <span className="hint" style={{ fontSize: '0.75rem' }}>
+                      Prompt instructions (like "make a video", "talking about") have been removed. You can edit any sentence here!
+                    </span>
+                  </div>
+
+                  {/* AI Analyzed Background Audio */}
+                  {directorPlan.soundDesign && (
+                    <div
+                      style={{
+                        background: 'rgba(255,255,255,0.03)',
+                        padding: '10px 12px',
+                        borderRadius: 8,
+                        border: '1px solid rgba(255,255,255,0.08)',
+                      }}
+                    >
+                      <div className="plan-label" style={{ color: '#38bdf8' }}>
+                        🎵 AI Background Audio Analysis:
+                      </div>
+                      <div style={{ fontSize: '0.85rem', color: '#f1f5f9' }}>
+                        <strong>Mood:</strong> {directorPlan.soundDesign.moodDescription || 'Atmospheric cinematic pulse'}
+                      </div>
+                      <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: 4 }}>
+                        Tempo: <strong>{directorPlan.soundDesign.tempoBpm || 110} BPM</strong> · Style:{' '}
+                        <strong>{directorPlan.soundDesign.beatStyle || 'cinematic-thud'}</strong> · Scale:{' '}
+                        <strong>{directorPlan.soundDesign.scale || 'minor'}</strong>
+                      </div>
+                      <div className="hint" style={{ marginTop: 4 }}>
+                        This background music is automatically synthesized and ducked under speech, OR upload your own MP3 below!
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Scene Headlines */}
+                  {directorPlan.scenes && directorPlan.scenes.length > 0 && (
+                    <div>
+                      <div className="plan-label">🎨 Scene Titles & On-Screen Text:</div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        {directorPlan.scenes.map((s, idx) => (
+                          <div
+                            key={idx}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 8,
+                              background: 'rgba(255,255,255,0.04)',
+                              padding: '6px 10px',
+                              borderRadius: 6,
+                            }}
+                          >
+                            <span style={{ fontSize: '0.75rem', color: '#38bdf8', fontWeight: 700, minWidth: 60 }}>
+                              Scene {idx + 1}:
+                            </span>
+                            <input
+                              type="text"
+                              style={{ flex: 1, background: 'transparent', border: 'none', color: '#fff', fontSize: '0.85rem' }}
+                              value={s.elements?.[1]?.content || s.elements?.[0]?.content || ''}
+                              onChange={(e) => {
+                                const updatedScenes = [...directorPlan.scenes];
+                                if (updatedScenes[idx].elements?.[1]) {
+                                  updatedScenes[idx].elements[1].content = e.target.value;
+                                } else if (updatedScenes[idx].elements?.[0]) {
+                                  updatedScenes[idx].elements[0].content = e.target.value;
+                                }
+                                setDirectorPlan({ ...directorPlan, scenes: updatedScenes });
+                              }}
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Voice Actor & Style */}
+              <div className="two-col">
+                <div className="field">
+                  <label htmlFor="voice-select">Voice Actor</label>
+                  <select id="voice-select" value={selectedVoice} onChange={(e) => setSelectedVoice(e.target.value)}>
+                    {VOICES.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.label} — {v.desc}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="field">
+                  <label htmlFor="style-select">Delivery Tone</label>
+                  <select id="style-select" value={voiceStyle} onChange={(e) => setVoiceStyle(e.target.value)}>
+                    {VOICE_STYLES.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Custom Song / Music Upload */}
+              <div className="field">
+                <label>Custom Song / Track (Optional — Replaces AI Audio)</label>
+                <div className="audio-upload-box">
+                  {uploadedAudio ? (
+                    <div className="audio-file-row">
+                      <div>
+                        <div className="audio-file-name">🎵 {uploadedAudio.originalName}</div>
+                        <div className="audio-file-meta">Length: {uploadedAudio.durationSeconds || 'Audio'}s · Ready to mix</div>
+                        <audio src={uploadedAudio.url} controls style={{ height: 26, marginTop: 4, width: '100%' }} />
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-ghost"
+                        style={{ color: 'var(--danger)', fontSize: '0.78rem' }}
+                        onClick={removeUploadedAudio}
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ) : (
+                    <div>
+                      <input
+                        ref={audioInputRef}
+                        type="file"
+                        accept="audio/*,.mp3,.wav,.m4a"
+                        onChange={handleAudioUpload}
+                        disabled={isUploadingAudio}
+                        style={{ fontSize: '0.82rem' }}
+                      />
+                      <span className="hint" style={{ display: 'block', marginTop: 4 }}>
+                        If uploaded, this track replaces the AI-synthesized audio and loops at 22% volume under speech.
+                      </span>
+                    </div>
+                  )}
+
+                  {uploadedAudio && (
+                    <div style={{ marginTop: 6 }}>
+                      <label style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                        Music Volume: {Math.round(bgMusicVolume * 100)}% (Ducked under speech)
+                      </label>
+                      <input
+                        type="range"
+                        min={0.05}
+                        max={0.8}
+                        step={0.05}
+                        value={bgMusicVolume}
+                        onChange={(e) => setBgMusicVolume(Number(e.target.value))}
+                        style={{ width: '100%' }}
+                      />
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Video Format & Render Speed */}
+              <div className="two-col">
+                <div className="field">
+                  <label>Video Length Mode</label>
+                  <select value={durationMode} onChange={(e) => setDurationMode(e.target.value)}>
+                    <option value="short">Quick Short (10s – 30s)</option>
+                    <option value="long">Long-Form YouTube (3m – 30m with Chapters)</option>
+                  </select>
+                </div>
+
+                <div className="field">
+                  <label>Render Speed / Resolution</label>
+                  <div className="quality-toggle">
+                    <button
+                      type="button"
+                      className={`quality-btn ${renderQuality === 'fast' ? 'active' : ''}`}
+                      onClick={() => setRenderQuality('fast')}
+                    >
+                      ⚡ Fast Draft (720p 2x Speed)
+                    </button>
+                    <button
+                      type="button"
+                      className={`quality-btn ${renderQuality === 'high' ? 'active' : ''}`}
+                      onClick={() => setRenderQuality('high')}
+                    >
+                      🎬 High Quality (1080p)
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {durationMode === 'short' ? (
+                <div className="field">
+                  <label htmlFor="short-dur">Target Speech Length</label>
+                  <select
+                    id="short-dur"
+                    value={durationSeconds}
+                    onChange={(e) => setDurationSeconds(Number(e.target.value))}
+                  >
+                    <option value={10}>~10 Seconds</option>
+                    <option value={15}>~15 Seconds (Standard short)</option>
+                    <option value={20}>~20 Seconds</option>
+                    <option value={30}>~30 Seconds</option>
+                  </select>
+                </div>
+              ) : (
+                <div className="field">
+                  <label htmlFor="long-dur">Target YouTube Length</label>
+                  <select
+                    id="long-dur"
+                    value={targetDurationMinutes}
+                    onChange={(e) => setTargetDurationMinutes(Number(e.target.value))}
+                  >
+                    <option value={3}>~3 Minutes (Mini doc / Quick recap)</option>
+                    <option value={5}>~5 Minutes (Standard YouTube video)</option>
+                    <option value={10}>~10 Minutes (Optimal watch time)</option>
+                    <option value={15}>~15 Minutes (Full deep dive)</option>
+                    <option value={30}>~30 Minutes (Documentary / Podcast)</option>
+                  </select>
+                </div>
+              )}
+
+              {/* Action Buttons */}
+              <div className="action-row" style={{ marginTop: 18 }}>
+                <button type="submit" className="btn btn-primary" disabled={isGenerating}>
+                  {isGenerating
+                    ? `Rendering (${progress}%)...`
+                    : directorPlan
+                    ? '🚀 Render Video with Reviewed Plan'
+                    : '⚡ 1-Click Fast Render'}
+                </button>
+                {isGenerating && (
+                  <button type="button" className="btn btn-ghost" onClick={cancelGeneration}>
+                    Cancel
+                  </button>
+                )}
+              </div>
+            </form>
+          )}
+
+          {/* TAB 2: VIDEO REMIX & CLIP EDITOR */}
+          {activeTab === 'editor' && (
+            <form onSubmit={handleEditVideoSubmit}>
+              <div className="field">
+                <label>1. Upload Any Video Clip (MP4, MOV, WebM)</label>
+                <div className="audio-upload-box">
+                  {uploadedVideoClip ? (
+                    <div>
+                      <div className="audio-file-name">🎬 {uploadedVideoClip.originalName}</div>
+                      <div className="audio-file-meta">
+                        {uploadedVideoClip.durationSeconds}s · {uploadedVideoClip.width}×{uploadedVideoClip.height}
+                      </div>
+                      <video
+                        src={uploadedVideoClip.url}
+                        controls
+                        style={{ width: '100%', maxHeight: 160, borderRadius: 8, marginTop: 6 }}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-ghost"
+                        style={{ color: 'var(--danger)', fontSize: '0.78rem', marginTop: 6 }}
+                        onClick={() => setUploadedVideoClip(null)}
+                      >
+                        Change Video Clip
+                      </button>
+                    </div>
+                  ) : (
+                    <div>
+                      <input
+                        ref={videoInputRef}
+                        type="file"
+                        accept="video/*,.mp4,.mov,.webm,.mkv"
+                        onChange={handleVideoClipUpload}
+                        disabled={isUploadingVideoClip}
+                      />
+                      <span className="hint" style={{ display: 'block', marginTop: 4 }}>
+                        Upload any video clip (e.g. 3D character footage, b-roll, phone recording). You can overlay AI speech or music!
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="field">
+                <label htmlFor="edit-voiceover">2. Add AI Voiceover Narration (Optional)</label>
+                <textarea
+                  id="edit-voiceover"
+                  rows={3}
+                  value={editVoiceoverText}
+                  onChange={(e) => setEditVoiceoverText(e.target.value)}
+                  placeholder="Enter script text for Gemini 3.8 Flash TTS to speak over the video..."
+                />
+              </div>
+
+              <div className="two-col">
+                <div className="field">
+                  <label htmlFor="edit-voice-select">Voice Actor</label>
+                  <select
+                    id="edit-voice-select"
+                    value={selectedVoice}
+                    onChange={(e) => setSelectedVoice(e.target.value)}
+                  >
+                    {VOICES.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="field">
+                  <label htmlFor="edit-tone-select">Tone</label>
+                  <select
+                    id="edit-tone-select"
+                    value={voiceStyle}
+                    onChange={(e) => setVoiceStyle(e.target.value)}
+                  >
+                    {VOICE_STYLES.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="two-col">
+                <div className="field">
+                  <label htmlFor="edit-start">Trim Start (Seconds)</label>
+                  <input
+                    id="edit-start"
+                    type="number"
+                    min={0}
+                    value={editStartSec}
+                    onChange={(e) => setEditStartSec(Number(e.target.value))}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="edit-dur">Trim Duration (Seconds)</label>
+                  <input
+                    id="edit-dur"
+                    type="number"
+                    min={2}
+                    value={editDurationSec}
+                    onChange={(e) => setEditDurationSec(Number(e.target.value))}
+                  />
+                </div>
+              </div>
+
+              <div className="action-row" style={{ marginTop: 18 }}>
+                <button type="submit" className="btn btn-primary" disabled={isEditingVideo}>
+                  {isEditingVideo ? 'Processing Remix...' : '⚡ Export Edited Video (Fast)'}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* Progress Bar */}
+          {(isGenerating || progress === 100) && progressMessage && (
+            <div className="progress-wrap" role="status" style={{ marginTop: 20 }}>
+              <div className="progress-header">
+                <span>{progressMessage}</span>
+                <strong>{progress}%</strong>
+              </div>
+              <div className="progress-track">
+                <div className="progress-fill" style={{ width: `${progress}%` }} />
+              </div>
+            </div>
+          )}
+
+          {/* Error Message */}
+          {error && (
+            <div className="status-box status-error" role="alert" style={{ marginTop: 16 }}>
+              {error}
+            </div>
+          )}
+
+          {/* Activity Logs */}
+          {logs.length > 0 && (
+            <div className="activity-log" aria-label="Live activity log" style={{ marginTop: 16 }}>
+              {logs.map((entry, idx) => (
+                <div key={idx} className={`activity-line ${entry.type}`}>
+                  [{entry.time}] {entry.text}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* RIGHT PANEL - VIDEO PREVIEW & HISTORY WITH 1-CLICK REMIX */}
+        <section className="panel">
+          {activeVideo ? (
+            <>
+              <video
+                key={activeVideo.url}
+                className="player-frame"
+                controls
+                autoPlay
+                src={activeVideo.url}
+              />
+              <div className="video-meta">
+                <div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                    <h2>{activeVideo.title || activeVideo.filename}</h2>
+                    {activeVideo.mode && <span className="badge-tag">{activeVideo.mode}</span>}
+                  </div>
+                  <span className="hint">
+                    {Math.floor(activeVideo.durationSeconds / 60)}m {activeVideo.durationSeconds % 60}s ·{' '}
+                    {activeVideo.voice ? `Voice: ${activeVideo.voice} · ` : ''}
+                    Created {new Date(activeVideo.createdAt).toLocaleTimeString()}
+                  </span>
+                </div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    style={{ color: '#38bdf8', borderColor: 'rgba(56,189,248,0.4)' }}
+                    onClick={() => loadVideoIntoEditor(activeVideo)}
+                  >
+                    ✏️ Remix / Edit
+                  </button>
+                  <a href={activeVideo.url} download={activeVideo.filename} className="btn btn-ghost">
+                    Download MP4
+                  </a>
+                </div>
+              </div>
+            </>
+          ) : (
+            <div className="empty-state">
+              <p>Your generated or edited 16:9 video will stream and preview here.</p>
+            </div>
+          )}
+
+          {videos.length > 0 && (
+            <div className="history-section">
+              <h3>Recent Videos</h3>
+              <div className="history-list">
+                {videos.map((vid) => (
+                  <div
+                    key={vid.id}
+                    className={`history-card ${activeVideo?.id === vid.id ? 'active' : ''}`}
+                    style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+                  >
+                    <button
+                      type="button"
+                      style={{ background: 'none', border: 'none', color: 'inherit', textAlign: 'left', cursor: 'pointer', flex: 1 }}
+                      onClick={() => setActiveVideo(vid)}
+                    >
+                      <div className="history-title">{vid.title || vid.filename}</div>
+                      <div className="history-meta">
+                        {Math.floor(vid.durationSeconds / 60)}m {vid.durationSeconds % 60}s ·{' '}
+                        {vid.mode || 'video'} · {new Date(vid.createdAt).toLocaleTimeString()}
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      className="edit-btn"
+                      onClick={() => loadVideoIntoEditor(vid)}
+                    >
+                      ✏️ Edit
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+      </main>
+    </div>
+  );
+}
