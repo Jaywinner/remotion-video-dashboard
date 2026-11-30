@@ -505,7 +505,7 @@ async function runVideoJob(jobId, body) {
           durationRatio: 1,
           background: { css: 'radial-gradient(circle at 60% 40%, rgba(56,189,248,0.25) 0%, transparent 60%), #07080d' },
           elements: [
-            { type: 'badge', content: 'SPOTLIGHT', style: { fontSize: 20, fontWeight: 800, color: '#38bdf8', border: '1.5px solid #38bdf8', padding: '6px 20px', borderRadius: 999, marginBottom: 20 } },
+            
             { type: 'text', content: plan.title, style: { fontSize: 76, fontWeight: 900, color: '#ffffff', maxWidth: 1300 } },
           ],
         },

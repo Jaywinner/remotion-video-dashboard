@@ -145,22 +145,6 @@ export const defaultFreeformProps: FreeformVideoProps = {
       decorations: { glowColor: '#38bdf8', gridOpacity: 0.6, showVisualizer: true, cameraMotion: 'push' },
       elements: [
         {
-          type: 'badge',
-          content: 'BROADCAST MOTION GRAPHICS',
-          style: {
-            fontSize: 20,
-            fontWeight: 800,
-            letterSpacing: '0.15em',
-            color: '#38bdf8',
-            border: '1.5px solid #38bdf8',
-            padding: '8px 24px',
-            borderRadius: 999,
-            marginBottom: 20,
-            backgroundColor: 'rgba(56,189,248,0.1)',
-          },
-          animation: { type: 'pop', delayFrames: 0 },
-        },
-        {
           type: 'kinetic-title',
           content: 'Unconstrained Visual Production',
           subcontent: 'Cinematic typography, dynamic audio frequency bars, and glassmorphic cards.',
@@ -640,6 +624,9 @@ function renderElement(
       );
 
     case 'badge':
+      // Eliminate corporate presentation pill badges completely
+      return null;
+
     case 'text':
     default:
       return <div style={combinedStyle}>{el.content}</div>;
@@ -703,6 +690,98 @@ const ParticleField: React.FC<{
         );
       })}
     </AbsoluteFill>
+  );
+};
+
+
+/**
+ * Modern Kinetic Subtitle Engine:
+ * - Streams dialogue dynamically across time in punchy 3-4 word phrases (NO full-text static dump!)
+ * - Karaoke highlight on the active spoken word with neon text-shadow
+ * - Frameless, immersive typography with zero PowerPoint/presentation boxes
+ */
+const DynamicKineticSubtitles: React.FC<{
+  text: string;
+  frame: number;
+  durationInFrames: number;
+  accentColor: string;
+}> = ({ text, frame, durationInFrames, accentColor }) => {
+  if (!text || text.trim().length === 0) return null;
+
+  const words = React.useMemo(() => text.trim().split(/\s+/).filter(Boolean), [text]);
+  if (words.length === 0) return null;
+
+  // Group into dynamic phrases of 3 to 4 words
+  const phrases = React.useMemo(() => {
+    const list: string[][] = [];
+    const chunkSize = 4;
+    for (let i = 0; i < words.length; i += chunkSize) {
+      list.push(words.slice(i, i + chunkSize));
+    }
+    return list;
+  }, [words]);
+
+  const totalPhrases = phrases.length;
+  // Progress across full video duration
+  const progressRatio = Math.max(0, Math.min(0.999, frame / Math.max(1, durationInFrames)));
+  const phraseIndex = Math.min(totalPhrases - 1, Math.floor(progressRatio * totalPhrases));
+  const activePhrase = phrases[phraseIndex] || phrases[0];
+
+  // Which word in the active phrase is currently spoken
+  const phraseProgress = (progressRatio * totalPhrases) % 1;
+  const activeWordInPhrase = Math.floor(phraseProgress * activePhrase.length);
+
+  return (
+    <div
+      style={{
+        position: 'absolute',
+        bottom: 54,
+        left: '50%',
+        transform: 'translateX(-50%)',
+        maxWidth: 1500,
+        width: '92%',
+        textAlign: 'center',
+        pointerEvents: 'none',
+        zIndex: 30,
+      }}
+    >
+      <div
+        style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: 16,
+          flexWrap: 'wrap',
+        }}
+      >
+        {activePhrase.map((word, wIdx) => {
+          const isCurrent = wIdx === activeWordInPhrase;
+          const isPast = wIdx < activeWordInPhrase;
+
+          return (
+            <span
+              key={`${phraseIndex}-${wIdx}`}
+              style={{
+                fontSize: 48,
+                fontWeight: 900,
+                textTransform: 'uppercase',
+                letterSpacing: '-0.01em',
+                lineHeight: 1.15,
+                color: isCurrent ? accentColor : isPast ? '#ffffff' : 'rgba(255, 255, 255, 0.4)',
+                textShadow: isCurrent
+                  ? `0 0 28px ${accentColor}, 0 4px 18px rgba(0,0,0,0.98)`
+                  : '0 4px 16px rgba(0,0,0,0.95)',
+                transform: isCurrent ? 'scale(1.1)' : 'scale(1.0)',
+                display: 'inline-block',
+                transition: 'transform 0.06s ease-out',
+              }}
+            >
+              {word}
+            </span>
+          );
+        })}
+      </div>
+    </div>
   );
 };
 
@@ -859,96 +938,14 @@ export const FreeformVideoCanvas: React.FC<FreeformVideoProps> = ({
         ))}
       </AbsoluteFill>
 
-      {/* Optional Chapter Title Badge (Only when explicitly enabled by AI or user) */}
-      {showChapterBadge && chapterTitle && (
-        <div
-          style={{
-            position: 'absolute',
-            top: 40,
-            left: 60,
-            display: 'flex',
-            alignItems: 'center',
-            gap: 12,
-            zIndex: 10,
-          }}
-        >
-          <div
-            style={{
-              backgroundColor: 'rgba(7, 10, 18, 0.82)',
-              border: `1.5px solid ${glowColor}`,
-              borderRadius: 999,
-              padding: '8px 22px',
-              fontSize: 20,
-              fontWeight: 800,
-              color: glowColor,
-              letterSpacing: '0.08em',
-              textTransform: 'uppercase',
-              backdropFilter: 'blur(12px)',
-              boxShadow: `0 4px 20px ${glowColor}33`,
-            }}
-          >
-            {chapterTitle}
-          </div>
-        </div>
-      )}
-
-      {/* Optional Subtitles Banner (Only when explicitly enabled by AI or user) */}
-      {showSubtitlesOverlay && subtitles && (
-        <div
-          style={{
-            position: 'absolute',
-            bottom: 34,
-            left: '50%',
-            transform: 'translateX(-50%)',
-            maxWidth: 1500,
-            width: '90%',
-            textAlign: 'center',
-            backgroundColor: 'rgba(5, 7, 14, 0.88)',
-            backdropFilter: 'blur(20px)',
-            border: '1.5px solid rgba(255, 255, 255, 0.16)',
-            borderRadius: 20,
-            padding: '16px 36px',
-            boxShadow: '0 16px 48px rgba(0, 0, 0, 0.8)',
-            zIndex: 10,
-          }}
-        >
-          <p
-            style={{
-              margin: 0,
-              fontSize: 30,
-              fontWeight: 600,
-              lineHeight: 1.35,
-              color: '#f8fafc',
-              letterSpacing: '-0.01em',
-              textShadow: '0 2px 4px rgba(0,0,0,0.6)',
-            }}
-          >
-            {subtitles}
-          </p>
-        </div>
-      )}
-
-      {/* Optional Bottom Progress Bar (Only when explicitly enabled) */}
-      {showProgressBar && (
-        <div
-          style={{
-            position: 'absolute',
-            bottom: 0,
-            left: 0,
-            right: 0,
-            height: 8,
-            backgroundColor: 'rgba(255,255,255,0.08)',
-            zIndex: 20,
-          }}
-        >
-          <div
-            style={{
-              height: '100%',
-              width: `${progressTotal}%`,
-              backgroundColor: glowColor,
-            }}
-          />
-        </div>
+      {/* Immersive Dynamic Kinetic Subtitles (Word-by-word streaming across time, NO static black box!) */}
+      {subtitles && (
+        <DynamicKineticSubtitles
+          text={subtitles}
+          frame={frame}
+          durationInFrames={durationInFrames}
+          accentColor={sceneAccent}
+        />
       )}
 
       {/* Optional In-Canvas Audio fallback */}
