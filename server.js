@@ -23,7 +23,7 @@ const OUTPUT_DIR = join(__dirname, 'output');
 const UPLOADS_DIR = join(OUTPUT_DIR, 'uploads');
 const MANIFEST_FILE = join(OUTPUT_DIR, 'videos.json');
 const AUDIO_OUTPUT_DIR = join(VIDEO_DIR, 'public', 'audio');
-const PORT = Number(process.env.DASHBOARD_PORT || 3002);
+const PORT = Number(process.env.PORT || process.env.DASHBOARD_PORT || 3002);
 const GEMINI_MODEL = 'gemini-3.5-flash';
 
 // Ensure directories exist

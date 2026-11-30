@@ -652,11 +652,29 @@ export default function App() {
               {directorPlan && (
                 <div className="plan-card">
                   <div className="plan-header">
-                    <h3>🎯 Production Plan Details</h3>
+                    <h3>🎯 Production Plan & Cinematography Details</h3>
                     <span className="badge-tag">Review & Edit</span>
                   </div>
 
-                  {/* Editable Title */}
+                  {/* 1. Overall Visual Storyboard & Cinematography Arc */}
+                  {directorPlan.visualStoryboard && (
+                    <div className="storyboard-box">
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                        <strong>🎬 Visual Storyboard & Cinematography Arc</strong>
+                        <span className="badge-tag" style={{ background: 'rgba(56,189,248,0.2)', color: '#38bdf8' }}>AI Directed</span>
+                      </div>
+                      <textarea
+                        className="script-editor-box"
+                        rows={3}
+                        style={{ fontSize: '0.82rem', marginTop: 4, background: 'rgba(0,0,0,0.4)' }}
+                        value={directorPlan.visualStoryboard}
+                        onChange={(e) => setDirectorPlan({ ...directorPlan, visualStoryboard: e.target.value })}
+                        placeholder="Overall visual cinematography narrative..."
+                      />
+                    </div>
+                  )}
+
+                  {/* 2. Editable Title */}
                   <div>
                     <div className="plan-label">🎬 Video Title / Headline:</div>
                     <input
@@ -667,11 +685,11 @@ export default function App() {
                     />
                   </div>
 
-                  {/* Editable Voiceover Script */}
+                  {/* 3. Editable Voiceover Script */}
                   <div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
                       <div className="plan-label" style={{ margin: 0 }}>
-                        🗣️ Extracted Voiceover Script (Only these words are spoken aloud):
+                        🗣️ Extracted Spoken Dialogue (No prompt instructions spoken!):
                       </div>
                       <span className="badge-tag">
                         {(editedVoiceoverScript || '').split(/\s+/).filter(Boolean).length} words · ~
@@ -680,78 +698,158 @@ export default function App() {
                     </div>
                     <textarea
                       className="script-editor-box"
-                      rows={4}
+                      rows={3}
                       value={editedVoiceoverScript}
                       onChange={(e) => setEditedVoiceoverScript(e.target.value)}
                     />
                     <span className="hint" style={{ fontSize: '0.75rem' }}>
-                      Prompt instructions (like "make a video", "talking about") have been removed. You can edit any sentence here!
+                      Instructions like "make a video", "talking about" are excluded. Only these words will be spoken by the voice actor.
                     </span>
                   </div>
 
-                  {/* AI Analyzed Background Audio */}
-                  {directorPlan.soundDesign && (
-                    <div
-                      style={{
-                        background: 'rgba(255,255,255,0.03)',
-                        padding: '10px 12px',
-                        borderRadius: 8,
-                        border: '1px solid rgba(255,255,255,0.08)',
-                      }}
-                    >
-                      <div className="plan-label" style={{ color: '#38bdf8' }}>
-                        🎵 AI Background Audio Analysis:
+                  {/* 4. Curated Background Music Selector & Player */}
+                  <div
+                    style={{
+                      background: 'rgba(255,255,255,0.03)',
+                      padding: '12px',
+                      borderRadius: 10,
+                      border: '1px solid rgba(255,255,255,0.08)',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                      <div className="plan-label" style={{ color: '#38bdf8', margin: 0 }}>
+                        🎵 Background Soundtrack (Auto-Matched by Genre):
                       </div>
-                      <div style={{ fontSize: '0.85rem', color: '#f1f5f9' }}>
-                        <strong>Mood:</strong> {directorPlan.soundDesign.moodDescription || 'Atmospheric cinematic pulse'}
-                      </div>
-                      <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: 4 }}>
-                        Tempo: <strong>{directorPlan.soundDesign.tempoBpm || 110} BPM</strong> · Style:{' '}
-                        <strong>{directorPlan.soundDesign.beatStyle || 'cinematic-thud'}</strong> · Scale:{' '}
-                        <strong>{directorPlan.soundDesign.scale || 'minor'}</strong>
-                      </div>
-                      <div className="hint" style={{ marginTop: 4 }}>
-                        This background music is automatically synthesized and ducked under speech, OR upload your own MP3 below!
-                      </div>
+                      {directorPlan.soundDesign?.genre && (
+                        <span className="scene-layout-tag">
+                          {directorPlan.soundDesign.genre.toUpperCase()} · {directorPlan.soundDesign.tempoBpm || 88} BPM
+                        </span>
+                      )}
                     </div>
-                  )}
 
-                  {/* Scene Headlines */}
+                    <div style={{ fontSize: '0.82rem', color: '#cbd5e1', marginBottom: 8 }}>
+                      {directorPlan.soundDesign?.moodDescription || 'Atmospheric cinematic sub-bass beat'}
+                    </div>
+
+                    {curatedTracks.length > 0 && (
+                      <div className="track-picker-row">
+                        <select
+                          className="track-picker-select"
+                          value={selectedTrackId || directorPlan.soundDesign?.matchedTrack?.id || curatedTracks[0]?.id}
+                          onChange={(e) => setSelectedTrackId(e.target.value)}
+                        >
+                          {curatedTracks.map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {t.name} ({t.genre.toUpperCase()} · {t.bpm} BPM) — {t.description}
+                            </option>
+                          ))}
+                        </select>
+
+                        {/* Inline Audio Player Preview */}
+                        {(() => {
+                          const currentT =
+                            curatedTracks.find((t) => t.id === (selectedTrackId || directorPlan.soundDesign?.matchedTrack?.id)) ||
+                            curatedTracks[0];
+                          if (!currentT) return null;
+                          return (
+                            <div style={{ marginTop: 4 }}>
+                              <audio
+                                key={currentT.id}
+                                controls
+                                src={'/audio/library/' + currentT.filename}
+                                style={{ width: '100%', height: 28 }}
+                              />
+                            </div>
+                          );
+                        })()}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 5. Detailed Scene-by-Scene Visual Breakdown & Descriptions */}
                   {directorPlan.scenes && directorPlan.scenes.length > 0 && (
                     <div>
-                      <div className="plan-label">🎨 Scene Titles & On-Screen Text:</div>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                        {directorPlan.scenes.map((s, idx) => (
-                          <div
-                            key={idx}
-                            style={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: 8,
-                              background: 'rgba(255,255,255,0.04)',
-                              padding: '6px 10px',
-                              borderRadius: 6,
-                            }}
-                          >
-                            <span style={{ fontSize: '0.75rem', color: '#38bdf8', fontWeight: 700, minWidth: 60 }}>
-                              Scene {idx + 1}:
-                            </span>
-                            <input
-                              type="text"
-                              style={{ flex: 1, background: 'transparent', border: 'none', color: '#fff', fontSize: '0.85rem' }}
-                              value={s.elements?.[1]?.content || s.elements?.[0]?.content || ''}
-                              onChange={(e) => {
-                                const updatedScenes = [...directorPlan.scenes];
-                                if (updatedScenes[idx].elements?.[1]) {
-                                  updatedScenes[idx].elements[1].content = e.target.value;
-                                } else if (updatedScenes[idx].elements?.[0]) {
-                                  updatedScenes[idx].elements[0].content = e.target.value;
-                                }
-                                setDirectorPlan({ ...directorPlan, scenes: updatedScenes });
-                              }}
-                            />
-                          </div>
-                        ))}
+                      <div className="plan-label" style={{ marginBottom: 8 }}>
+                        🎨 Scene-by-Scene Visual Direction & Cinematography:
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                        {directorPlan.scenes.map((s, idx) => {
+                          const layoutLabels = {
+                            'kinetic-hero': '⚡ Kinetic Hero Title & Visualizer',
+                            'quote-card': '💬 Glassmorphic Quote Card',
+                            'metric-grid': '📈 Split Metric Grid',
+                            'story-bullets': '📌 Story Bullets',
+                            centered: '🎯 Centered Spotlight',
+                          };
+                          const label = layoutLabels[s.layout] || s.layout || 'Scene';
+
+                          return (
+                            <div key={idx} className="scene-card-block">
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                <span style={{ fontSize: '0.8rem', fontWeight: 800, color: '#38bdf8' }}>
+                                  SCENE {idx + 1}
+                                </span>
+                                <span className="scene-layout-tag">{label}</span>
+                              </div>
+
+                              {/* Scene Visual Cinematography Description */}
+                              <div>
+                                <span style={{ fontSize: '0.72rem', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.04em', fontWeight: 600, display: 'block', marginBottom: 2 }}>
+                                  Visual Scene Description (Lighting, Camera, Motion):
+                                </span>
+                                <textarea
+                                  className="scene-desc-textarea"
+                                  rows={2}
+                                  value={s.sceneDescription || ''}
+                                  placeholder="Describe the cinematography, lighting, and motion graphics for this scene..."
+                                  onChange={(e) => {
+                                    const updatedScenes = [...directorPlan.scenes];
+                                    updatedScenes[idx] = { ...updatedScenes[idx], sceneDescription: e.target.value };
+                                    setDirectorPlan({ ...directorPlan, scenes: updatedScenes });
+                                  }}
+                                />
+                              </div>
+
+                              {/* On-screen Headline / Text */}
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                <span style={{ fontSize: '0.75rem', color: '#cbd5e1', fontWeight: 600, minWidth: 60 }}>
+                                  Headline:
+                                </span>
+                                <input
+                                  type="text"
+                                  style={{
+                                    flex: 1,
+                                    background: 'rgba(0,0,0,0.3)',
+                                    border: '1px solid rgba(255,255,255,0.1)',
+                                    borderRadius: 6,
+                                    color: '#fff',
+                                    fontSize: '0.82rem',
+                                    padding: '4px 8px',
+                                  }}
+                                  value={
+                                    s.elements?.find((el) => el.type === 'kinetic-title')?.content ||
+                                    s.elements?.find((el) => el.type === 'quote-card')?.content ||
+                                    s.elements?.[1]?.content ||
+                                    s.elements?.[0]?.content ||
+                                    ''
+                                  }
+                                  onChange={(e) => {
+                                    const updatedScenes = [...directorPlan.scenes];
+                                    const targetEl =
+                                      updatedScenes[idx].elements?.find((el) => el.type === 'kinetic-title') ||
+                                      updatedScenes[idx].elements?.find((el) => el.type === 'quote-card') ||
+                                      updatedScenes[idx].elements?.[1] ||
+                                      updatedScenes[idx].elements?.[0];
+                                    if (targetEl) {
+                                      targetEl.content = e.target.value;
+                                    }
+                                    setDirectorPlan({ ...directorPlan, scenes: updatedScenes });
+                                  }}
+                                />
+                              </div>
+                            </div>
+                          );
+                        })}
                       </div>
                     </div>
                   )}

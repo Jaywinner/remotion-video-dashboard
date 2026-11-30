@@ -1,7 +1,7 @@
-FROM node:18-bullseye
+FROM node:20-bookworm-slim
 
-# Install FFmpeg and system dependencies required for Remotion rendering and audio muxing
-RUN apt-get update && apt-get install -y \
+# Install FFmpeg, Chromium/Puppeteer dependencies, and fonts for Remotion rendering
+RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
     libnss3 \
     libatk1.0-0 \
@@ -16,6 +16,11 @@ RUN apt-get update && apt-get install -y \
     libpango-1.0-0 \
     libcairo2 \
     libasound2 \
+    libxss1 \
+    libxshmfence1 \
+    fonts-liberation \
+    fonts-noto-color-emoji \
+    ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

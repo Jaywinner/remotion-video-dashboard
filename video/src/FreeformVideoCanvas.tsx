@@ -56,6 +56,7 @@ export interface VisualElement {
 export interface FreeformScene {
   durationRatio?: number;
   layout?: 'kinetic-hero' | 'split-stage' | 'visualizer-stage' | 'quote-card' | 'metric-grid' | 'centered';
+  sceneDescription?: string;
   background?: {
     type?: 'gradient' | 'mesh' | 'solid' | 'grid' | 'particles';
     css?: string;

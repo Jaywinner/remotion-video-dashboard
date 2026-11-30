@@ -674,3 +674,31 @@ fieldset {
   font-size: 0.85rem;
   min-height: 40px;
 }
+
+.scene-card-block {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.scene-desc-textarea {
+  width: 100%;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 6px;
+  color: #cbd5e1;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  padding: 8px 10px;
+  min-height: 54px;
+  resize: vertical;
+}
+
+.scene-desc-textarea:focus {
+  border-color: #38bdf8;
+  outline: none;
+}
