@@ -50,6 +50,7 @@ export default function App() {
 
   // Reviewed / Extracted Plan State
   const [directorPlan, setDirectorPlan] = useState(null);
+  const [analyzedPrompt, setAnalyzedPrompt] = useState('');
   const [isPlanning, setIsPlanning] = useState(false);
   const [editedVoiceoverScript, setEditedVoiceoverScript] = useState('');
   const [remixVideoTitle, setRemixVideoTitle] = useState('');
@@ -273,6 +274,7 @@ export default function App() {
       }
 
       setDirectorPlan(data.plan);
+      setAnalyzedPrompt(prompt.trim());
       setEditedVoiceoverScript(data.plan.voiceoverScript || '');
       setRemixVideoTitle(data.plan.title || '');
       if (data.plan.suggestedVoice) setSelectedVoice(data.plan.suggestedVoice);
@@ -322,7 +324,7 @@ export default function App() {
     addLog('Starting video generation...');
 
     try {
-      let planToSend = directorPlan;
+      let planToSend = directorPlan && analyzedPrompt === prompt.trim() ? directorPlan : null;
       if (planToSend) {
         planToSend = {
           ...planToSend,
@@ -517,6 +519,7 @@ export default function App() {
       chapters: vid.plan?.chapters || [],
     };
     setDirectorPlan(fullPlan);
+    setAnalyzedPrompt(initialPrompt);
 
     // 7. Voice & Tone
     if (vid.voice) setSelectedVoice(vid.voice);
@@ -775,13 +778,21 @@ export default function App() {
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                         {directorPlan.scenes.map((s, idx) => {
                           const layoutLabels = {
-                            'kinetic-hero': '⚡ Kinetic Hero Title & Visualizer',
-                            'quote-card': '💬 Glassmorphic Quote Card',
-                            'metric-grid': '📈 Split Metric Grid',
-                            'story-bullets': '📌 Story Bullets',
-                            centered: '🎯 Centered Spotlight',
+                            'bubble-stage': '🫧 Kinetic Words + Floating Bubbles',
+                            'split-showcase': '⚖️ Split Artwork Showcase',
+                            'split-left': '⚖️ Split Stage',
+                            'split-right': '⚖️ Split Stage',
+                            'card-wave': '🃏 Floating Showcase Cards',
+                            'orbital-stage': '⭕ Orbital Focus Badge',
+                            'kinetic-hero': '⚡ Kinetic Title',
+                            'quote-card': '💬 Quote Card',
+                            'metric-grid': '📈 Metric Grid',
+                            'story-bullets': '📌 Story Highlights',
+                            centered: '🎯 Full-Bleed Canvas',
                           };
-                          const label = layoutLabels[s.layout] || s.layout || 'Scene';
+                          const label = layoutLabels[s.layout] || s.elements?.[0]?.type || s.layout || 'Cut';
+                          const themeMode = s.canvas?.mode ? s.canvas.mode.toUpperCase() : 'CUSTOM';
+                          const transType = s.transition?.type ? ` · 🎞️ ${s.transition.type}` : '';
 
                           return (
                             <div key={idx} className="scene-card-block">
@@ -789,7 +800,7 @@ export default function App() {
                                 <span style={{ fontSize: '0.8rem', fontWeight: 800, color: '#38bdf8' }}>
                                   SCENE {idx + 1}
                                 </span>
-                                <span className="scene-layout-tag">{label}</span>
+                                <span className="scene-layout-tag">{themeMode} · {label}{transType}</span>
                               </div>
 
                               {/* Scene Visual Cinematography Description */}
@@ -827,8 +838,7 @@ export default function App() {
                                     padding: '4px 8px',
                                   }}
                                   value={
-                                    s.elements?.find((el) => el.type === 'kinetic-title')?.content ||
-                                    s.elements?.find((el) => el.type === 'quote-card')?.content ||
+                                    s.elements?.find((el) => ['word-cascade', 'split-showcase', 'kinetic-contrast', 'orbital-badge', 'hero-statement', 'kinetic-title', 'quote-card'].includes(el.type))?.content ||
                                     s.elements?.[1]?.content ||
                                     s.elements?.[0]?.content ||
                                     ''
@@ -836,8 +846,7 @@ export default function App() {
                                   onChange={(e) => {
                                     const updatedScenes = [...directorPlan.scenes];
                                     const targetEl =
-                                      updatedScenes[idx].elements?.find((el) => el.type === 'kinetic-title') ||
-                                      updatedScenes[idx].elements?.find((el) => el.type === 'quote-card') ||
+                                      updatedScenes[idx].elements?.find((el) => ['word-cascade', 'split-showcase', 'kinetic-contrast', 'orbital-badge', 'hero-statement', 'kinetic-title', 'quote-card'].includes(el.type)) ||
                                       updatedScenes[idx].elements?.[1] ||
                                       updatedScenes[idx].elements?.[0];
                                     if (targetEl) {

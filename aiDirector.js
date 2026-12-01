@@ -1,14 +1,42 @@
 import { GoogleGenAI } from '@google/genai';
 import { matchAudioTrack } from './audioLibrary.js';
 
-const DIRECTOR_MODEL = 'gemini-3.5-flash';
+const DIRECTOR_MODEL = 'gemini-3.8-flash';
+const FALLBACK_MODEL = 'gemini-3.5-flash';
+
+/**
+ * Extract plain text robustly from Interactions API response across SDK revisions
+ */
+function extractInteractionText(interaction) {
+  if (!interaction) return '';
+  if (typeof interaction.output_text === 'string' && interaction.output_text.trim()) {
+    return interaction.output_text;
+  }
+  if (Array.isArray(interaction.outputs)) {
+    for (let i = interaction.outputs.length - 1; i >= 0; i--) {
+      const out = interaction.outputs[i];
+      if (out?.text) return out.text;
+    }
+  }
+  if (Array.isArray(interaction.steps)) {
+    for (let i = interaction.steps.length - 1; i >= 0; i--) {
+      const step = interaction.steps[i];
+      if (step?.type === 'model_output' && Array.isArray(step.content)) {
+        const textPart = step.content.find((c) => c.type === 'text' && c.text);
+        if (textPart) return textPart.text;
+      }
+    }
+  }
+  return '';
+}
 
 /**
  * AI Director:
- * 1. Deeply understands the user's specific prompt topic (Travel, Paris, Tech, Life, Music, etc.).
- * 2. Isolates spoken dialogue (NEVER speaks instructions).
- * 3. Authors 100% bespoke cinematography tailored to the exact topic — NO hardcoded music-video templates.
- * 4. Auto-matches appropriate audio genre (lofi for lifestyle, cinematic for documentary, synthwave for tech, trap for rap).
+ * Plans fast-paced, studio-grade motion-graphics videos inspired by Vox / Apple / editorial reels:
+ * - Alternates crisp white, vivid saturated color-block, warm editorial, blurred scenic, and dark canvases.
+ * - Uses physical wipe, chevron, circle iris, and slide-push transitions between overlapping scenes.
+ * - Designs 4 to 7 bespoke rapid cuts using word cascades, split artwork showcases, orbital badges,
+ *   high-contrast typographic cuts, and floating visual showcase cards.
  */
 export async function directVideoPrompt({
   apiKey,
@@ -19,112 +47,112 @@ export async function directVideoPrompt({
 }) {
   const client = new GoogleGenAI({ apiKey });
 
-  const systemInstruction = `You are a world-class creative film director, visual storyteller, and sound supervisor.
-You design bespoke 16:9 cinematic video concepts that reflect the user's exact vision, subject, and emotional mood.
+  const systemInstruction = `You are an elite motion-graphics film director crafting fast-paced, broadcast-grade visual explainers and editorial stories (think Apple keynotes, Vox explainers, studio brand films).
 
-YOUR CORE MANDATE:
-1. PURE SPOKEN VOICEOVER SCRIPT:
-   - Extract or compose ONLY the words to be spoken aloud by the voice actor.
-   - NEVER speak instructions, camera notes, or metadata aloud (e.g. NEVER speak "Make a video", "talking about", "have narrator say", "use warm lighting", "add music").
-   - If user gave quotes or dialogue, extract and polish ONLY those exact spoken words.
-   - If user gave a concept, write natural, evocative, human conversational speech matching the subject.
+STRICT RULES:
+1. VOICEOVER SCRIPT:
+   - Extract or write ONLY natural spoken narration.
+   - NEVER include meta-instructions ("make a video", "narrator says", "show white background", "add upbeat music").
+   - If the prompt includes exact quoted dialogue, polish and keep those spoken words cleanly.
 
-2. BESPOKE VISUAL DIRECTION (NO REPETITIVE TEMPLATES):
-   - You MUST adapt the visual language, colors, and layout completely to the user's specific subject matter.
-   - DO NOT follow a rigid formula (e.g. DO NOT always make Scene 1 an audio visualizer, Scene 2 a quote card, Scene 3 a metric grid).
-   - CRITICAL RULE FOR AUDIO VISUALIZERS:
-     * "audio-visualizer" elements belong ONLY in videos specifically about music, DJing, rap beats, concerts, or audio production.
-     * NEVER use audio visualizers in travel, lifestyle, storytelling, philosophy, nature, or daily vlog videos!
-   - TOPIC-SPECIFIC VISUAL GUIDELINES:
-     * Lifestyle, Travel, Daily Life (e.g. Living in Paris, morning coffee, travel vlog, nature):
-       - Palette: Warm terracotta, French ochre, café cream, morning haze, soft emerald, golden hour amber.
-       - Layouts: "kinetic-hero" (clean poetic typography, NO visualizers), "quote-card" (gentle reflections), "story-bullets" (sensory highlights).
-       - Mood: Peaceful, reflective, sensory, elegant.
-     * Documentary & History:
-       - Palette: Deep charcoal, muted gold, sepia, dramatic indigo.
-       - Layouts: "kinetic-hero", "split-stage", "quote-card".
-       - Mood: Authoritative, serious, dramatic.
-     * Technology, AI, Coding:
-       - Palette: Electric cyan, violet, obsidian, deep space black.
-       - Layouts: "split-stage", "metric-grid", "kinetic-hero".
-       - Mood: Futuristic, precise, high-tech.
-     * Hip-Hop, Rap, Music Beats:
-       - Palette: Neon cyan, street gold, dark magenta.
-       - Layouts: "kinetic-hero" with "audio-visualizer" pulsing to 808 bass, "metric-grid" for streaming stats.
-       - Mood: High-energy, bold, punchy.
+2. BREAK OUT OF DARK SLIDE TEMPLATES:
+   - NEVER generate generic "dark gradient box + quote card + bullet list" slide decks.
+   - Generate 4 to 7 fast-moving visual cuts (scenes) that match the beat of the narration (~2 to 4 seconds per cut).
+   - Contrast scenes boldly from cut to cut using ` + '`canvas.mode`' + `:
+     * "light": Crisp pure studio white (#ffffff) with bold dark ink (#0f172a) and punchy color accent.
+     * "vibrant": Bold saturated color block (e.g. "linear-gradient(135deg, #f43f5e 0%, #dc2626 100%)", cobalt "#2563eb", emerald "#059669", amber "#d97706") with white/dark ink contrast.
+     * "editorial": Warm cream/sand ("#faf6f0") with charcoal typography (#1c1917).
+     * "blur-backdrop": Rich Gaussian-blurred atmospheric artwork (` + '`backdropArtwork`' + `) behind floating centered text.
+     * "dark": Deep obsidian (#090d16) — use sparingly, only where moody contrast makes sense!
+   - Never use the same canvas mode or layout twice in a row!
 
-3. SOUND DESIGN & MUSIC SELECTION:
-   - Select the genre that matches the TOPIC:
-     * "lofi": Perfect for lifestyle, travel, Paris, morning routine, coffee, calm vlogs, relaxed study, reflection.
-     * "cinematic": Perfect for history, epic stories, emotional documentary, dramatic journey.
-     * "inspiring": Perfect for motivation, growth, personal achievement, sports, optimism.
-     * "synthwave": Perfect for technology, AI, coding, futuristic science.
-     * "trap": Reserved specifically for rap, hip-hop, drill, streetwear, hype music.
-   - Specify tempo BPM, scale, and evocative mood description.
+3. REAL MOTION-GRAPHICS TRANSITIONS BETWEEN EVERY CUT:
+   Set ` + '`transition.type`' + ` on scenes (scene 2 onward) choosing varied kinetic cuts:
+   - "curtain-wipe-left" | "curtain-wipe-up" | "chevron-open" | "circle-iris" | "slide-push-left" | "slide-push-up" | "zoom-through" | "cross-dissolve"
+   Include ` + '`transition.color`' + ` (bold hex accent matching the wipe ribbon) and ` + '`durationFrames`' + ` (12-16).
 
-4. RETURN ONLY VALID JSON. No markdown code blocks, no preamble.
+4. EXPRESSIVE ELEMENT TYPES (Choose diverse compositions tailored to the topic):
+   - "word-cascade": { type: "word-cascade", content: "What if every street told a story?", highlightWord: "story?", staggerStyle: "staircase" | "inline" | "punch" }
+   - "split-showcase": { type: "split-showcase", align: "media-left" | "media-right", kicker: "Smaller Lead", content: "Big Punchline", subcontent: "Supporting insight", artwork: "<artworkKey>" }
+   - "kinetic-contrast": { type: "kinetic-contrast", kicker: "Smaller upper or lower contrast line", content: "GIANT HEADLINE", kickerPosition: "top" | "bottom" }
+   - "orbital-badge": { type: "orbital-badge", content: "CURVED RING TITLE", artwork: "<artworkKey>" }
+   - "floating-cards": { type: "floating-cards", cards: [{ title: "Card Title", caption: "Short detail", artwork: "<artworkKey>", accentColor: "#ef233c" }] } (3-4 cards!)
+   - "bubble-cluster": { type: "bubble-cluster", bubbles: [{ artwork: "<artworkKey>", size: "lg" | "md" | "sm", x: 74, y: 36, bgColor: "#fde047" }] } (pair with "word-cascade" on layout "bubble-stage"!)
+   - "hero-statement": { type: "hero-statement", content: "Single Word or Wide Punchline", styleVariant: "soft-fade-word" | "wide-cinematic" }
+   - "metric-grid" / "story-bullets" / "quote-card": Use sparingly when stats, milestones, or quotes truly call for it.
+   - "audio-visualizer": ONLY allowed if the prompt is specifically about music, DJing, beats, rap, or audio production! NEVER put audio visualizers in lifestyle, travel, food, business, history, or tech videos.
 
-JSON SCHEMA SPECIFICATION:
+5. VALID ARTWORK KEYS (` + '`artwork`' + ` / ` + '`backdropArtwork`' + `):
+   Pick the exact key matching each moment's subject:
+   "eiffel-paris" | "cafe-espresso" | "globe-earth" | "city-horizon" | "sprout-harvest" | "neural-circuit" | "rocket-launch" | "vinyl-sound" | "mountain-peak" | "compass-journey" | "heart-community" | "checkmark-seal" | "abstract-waves" | "camera-lens"
+
+6. RETURN ONLY VALID JSON matching this structure:
 {
-  "title": "<Short, evocative title matching the user's topic>",
-  "visualStoryboard": "<Bespoke visual breakdown: describe the camera moves, lighting, colors, atmosphere, and visual narrative tailored strictly to the subject matter>",
-  "voiceoverScript": "<Polished spoken words for the voice actor. Zero instructions or labels.>",
-  "subtitles": "<Short caption text for viewers>",
-  "suggestedVoice": "Charon" (for deep/serious/doc) | "Puck" (energetic) | "Kore" (warm/gentle female) | "Aoede" (smooth/poetic female) | "Leda" (calm/serene female) | "Fenrir" (bold),
-  "suggestedTone": "warm and conversational" | "storytelling and narrative" | "calm and relaxed" | "dramatic and intense" | "energetic and excited",
+  "title": "<Punchy 3-6 word title>",
+  "visualStoryboard": "<Fresh, plain-language summary of the actual scene sequence, transitions, and color shifts — never copy stock phrases>",
+  "voiceoverScript": "<Pure spoken dialogue/narration only>",
+  "subtitles": "<Same clean spoken narration text>",
+  "suggestedVoice": "Charon" | "Puck" | "Kore" | "Aoede" | "Leda" | "Fenrir" | "Orus" | "Zephyr",
+  "suggestedTone": "warm and conversational" | "storytelling and narrative" | "energetic and excited" | "calm and relaxed" | "dramatic and intense",
   "soundDesign": {
     "genre": "lofi" | "cinematic" | "inspiring" | "synthwave" | "trap",
-    "moodDescription": "<Descriptive soundscape, e.g. 'Warm vintage Parisian café Rhodes chords with gentle vinyl crackle and acoustic rhythm'>",
-    "tempoBpm": 78,
-    "scale": "minor" | "major",
-    "beatStyle": "lofi-groove" | "cinematic-pulse" | "piano-melody" | "synth-arpeggio" | "trap-pulse",
-    "waveform": "mixed"
+    "moodDescription": "<Describe instrumentation & vibe fitting the prompt>",
+    "tempoBpm": 95,
+    "scale": "major" | "minor",
+    "beatStyle": "lofi-groove" | "cinematic-pulse" | "piano-melody" | "synth-arpeggio" | "trap-pulse"
   },
-  "globalStyle": {
-    "primaryColor": "<Hex color fitting the mood, e.g. #f59e0b for warm Paris, #38bdf8 for tech, #10b981 for nature>",
-    "fontFamily": "Inter, system-ui, sans-serif"
-  },
-  "colorPalette": ["<Color 1>", "<Color 2>", "<Color 3>"],
+  "globalStyle": { "primaryColor": "<Hex>", "fontFamily": "Inter, system-ui, sans-serif" },
+  "colorPalette": ["<Hex 1>", "<Hex 2>", "<Hex 3>"],
   "scenes": [
     {
       "durationRatio": 1,
-      "layout": "kinetic-hero" | "split-stage" | "quote-card" | "metric-grid" | "story-bullets" | "centered",
-      "sceneDescription": "<Vivid, filmic description of camera movement, lighting, background hues, and motion graphics tailored specifically to this scene>",
-      "background": {
-        "css": "radial-gradient(circle at 60% 40%, rgba(245,158,11,0.25) 0%, transparent 60%), #07080d",
-        "particleType": "circles" | "lines" | "none"
+      "layout": "bubble-stage" | "split-showcase" | "centered" | "orbital-stage" | "card-wave" | "editorial-offset",
+      "hideCaptions": false,
+      "sceneDescription": "<Describe what happens in this cut: background theme, transition, artwork, typography motion>",
+      "transition": { "type": "curtain-wipe-left", "color": "#dc2626", "durationFrames": 14 },
+      "canvas": {
+        "mode": "vibrant" | "light" | "editorial" | "blur-backdrop" | "dark",
+        "background": "<CSS background>",
+        "textColor": "<#ffffff or #0f172a>",
+        "accentColor": "<Hex>",
+        "secondaryColor": "<Hex>",
+        "pattern": "none" | "subtle-dots" | "minimal-grid",
+        "backdropArtwork": "<optional artworkKey when mode is blur-backdrop>"
       },
-      "decorations": {
-        "glowColor": "#f59e0b",
-        "gridOpacity": 0.35,
-        "showVisualizer": false,
-        "cameraMotion": "push" | "drift" | "static"
-      },
-      "elements": [
-        {
-          "type": "kinetic-title" | "quote-card" | "metric-grid" | "story-bullets" | "text" | "audio-visualizer",
-          "content": "<Headline or text content>",
-          "subcontent": "<Supporting descriptive subtitle or author>",
-          "accentColor": "<Hex color>"
-        }
-      ]
+      "decorations": { "cameraMotion": "push" | "pull" | "pan-left" | "pan-right" | "drift" },
+      "elements": [ ... ]
     }
   ]
 }`;
 
   const promptInput = isLongform
-    ? `User Long-Form YouTube Direction (~${targetDurationMinutes} minutes):\n"""${prompt}"""\nAnalyze the topic and author a multi-chapter documentary script, tailored sound design, and bespoke scene visuals without repetitive templates.`
-    : `User Video Direction (~${durationSeconds} seconds):\n"""${prompt}"""\nAnalyze the topic and author the voiceover script, genre-matched sound design, and tailored visual scenes matching the subject matter.`;
+    ? `User Long-Form YouTube Direction (~${targetDurationMinutes} minutes):\n"""${prompt}"""\nAuthor a multi-chapter documentary with expressive modern motion-graphics cuts, transitions, and chapter-matched artwork. Ensure chapters include rich 'elements', 'canvas', and 'transition' properties.`
+    : `User Video Direction (~${durationSeconds} seconds):\n"""${prompt}"""\nDesign a truly unique, high-contrast motion-graphics film with 4 to 7 kinetic cuts, physical wipe/chevron transitions, and custom visual storytelling matching the prompt's exact world.`;
 
   try {
-    const interaction = await client.interactions.create({
-      model: DIRECTOR_MODEL,
-      system_instruction: systemInstruction,
-      input: promptInput,
-      store: false,
-    });
+    let interaction;
+    try {
+      interaction = await client.interactions.create({
+        model: DIRECTOR_MODEL,
+        system_instruction: systemInstruction,
+        input: promptInput,
+        store: false,
+      });
+    } catch (primaryErr) {
+      console.warn(`Primary model (${DIRECTOR_MODEL}) failed, retrying with ${FALLBACK_MODEL}:`, primaryErr.message);
+      interaction = await client.interactions.create({
+        model: FALLBACK_MODEL,
+        system_instruction: systemInstruction,
+        input: promptInput,
+        store: false,
+      });
+    }
 
-    const rawText = interaction.output_text || '';
+    const rawText = extractInteractionText(interaction);
+    if (!rawText) {
+      throw new Error('Empty output from Gemini Interactions API');
+    }
+
     const cleaned = rawText
       .replace(/^```json\s*/i, '')
       .replace(/^```\s*/i, '')
@@ -135,56 +163,21 @@ JSON SCHEMA SPECIFICATION:
     if (parsed.voiceoverScript) {
       parsed.voiceoverScript = cleanScriptString(parsed.voiceoverScript);
     }
+    if (!parsed.subtitles && parsed.voiceoverScript) {
+      parsed.subtitles = parsed.voiceoverScript;
+    }
     if (!parsed.soundDesign) {
-      // Determine intelligent default soundDesign based on prompt keywords
-      const isMusic = /rap|trap|hiphop|808|drill|hype|beat/i.test(prompt);
-      const isTech = /tech|ai|code|software|cyber|future/i.test(prompt);
-      const isLifestyle = /paris|travel|living|coffee|morning|vlog|relax|chill|quiet|cozy|life/i.test(prompt);
-
-      parsed.soundDesign = isLifestyle
-        ? {
-            genre: 'lofi',
-            moodDescription: 'Warm vintage Rhodes chords, relaxed vinyl groove, and acoustic warmth',
-            tempoBpm: 78,
-            scale: 'minor',
-            beatStyle: 'lofi-groove',
-          }
-        : isTech
-        ? {
-            genre: 'synthwave',
-            moodDescription: 'Driving analog synth basslines and neon arpeggios',
-            tempoBpm: 120,
-            scale: 'minor',
-            beatStyle: 'synth-arpeggio',
-          }
-        : isMusic
-        ? {
-            genre: 'trap',
-            moodDescription: 'Punchy 808 sub-bass with rapid hi-hat rolls',
-            tempoBpm: 88,
-            scale: 'minor',
-            beatStyle: 'trap-pulse',
-          }
-        : {
-            genre: 'cinematic',
-            moodDescription: 'Sweeping orchestral strings and tense cinematic pulse',
-            tempoBpm: 95,
-            scale: 'minor',
-            beatStyle: 'cinematic-pulse',
-          };
+      parsed.soundDesign = inferSoundDesignFromPrompt(prompt);
     }
 
     parsed.soundDesign.matchedTrack = matchAudioTrack(prompt, parsed.soundDesign);
     return parsed;
   } catch (err) {
-    console.warn('AI Director API call or parse failed, using bespoke fallback plan:', err.message);
+    console.warn('AI Director API call or parse failed, using dynamic fallback plan:', err.message);
     return createFallbackDirectorPlan(prompt, durationSeconds);
   }
 }
 
-/**
- * Removes any accidental prompt instruction artifacts
- */
 function cleanScriptString(str) {
   if (!str) return '';
   return str
@@ -194,325 +187,230 @@ function cleanScriptString(str) {
     .trim();
 }
 
+function inferSoundDesignFromPrompt(prompt) {
+  if (/rap|trap|hiphop|808|drill|hype|beat|nasty\s*c/i.test(prompt)) {
+    return {
+      genre: 'trap',
+      moodDescription: 'Punchy 808 sub-bass with rapid hi-hat rolls and dark synth texture',
+      tempoBpm: 88,
+      scale: 'minor',
+      beatStyle: 'trap-pulse',
+    };
+  }
+  if (/tech|ai|code|software|cyber|future|robot/i.test(prompt)) {
+    return {
+      genre: 'synthwave',
+      moodDescription: 'Driving analog synth basslines and electric neon arpeggios',
+      tempoBpm: 120,
+      scale: 'minor',
+      beatStyle: 'synth-arpeggio',
+    };
+  }
+  if (/paris|travel|living|coffee|morning|vlog|relax|chill|quiet|cozy|life|food|farm/i.test(prompt)) {
+    return {
+      genre: 'lofi',
+      moodDescription: 'Warm vintage acoustic chords, subtle groove, and bright harmonic warmth',
+      tempoBpm: 84,
+      scale: 'major',
+      beatStyle: 'lofi-groove',
+    };
+  }
+  return {
+    genre: 'inspiring',
+    moodDescription: 'Uplifting modern piano chords and crisp rhythmic percussion',
+    tempoBpm: 105,
+    scale: 'major',
+    beatStyle: 'piano-melody',
+  };
+}
+
 /**
- * Dynamic Fallback Plan: Adapts intelligently to the prompt's subject matter
+ * Dynamic Fallback Plan using the new Motion Graphics Studio Engine (Vibrant + Crisp White + Transitions)
  */
 function createFallbackDirectorPlan(prompt, durationSeconds) {
   const cleanPrompt = cleanScriptString(prompt);
-
-  // Extract quotes if user provided them in prompt
   const quoteMatch = prompt.match(/["“']([^"”']{15,})["”']/);
+  const soundDesign = inferSoundDesignFromPrompt(prompt);
+  const matchedTrack = matchAudioTrack(prompt, soundDesign);
+  soundDesign.matchedTrack = matchedTrack;
 
-  const isParisOrTravel = /paris|france|travel|living|coffee|morning|vlog|relax|quiet|cozy|life|street/i.test(prompt);
-  const isTechOrCode = /tech|ai|code|software|cyber|future|developer/i.test(prompt);
-  const isMusicOrRap = /nasty\s*c|rap|hiphop|durban|beat|808|drill|hype/i.test(prompt);
+  const isParis = /paris|france|seine|cafe|espresso|bistro/i.test(prompt);
+  const isTech = /tech|ai|code|software|cyber|future/i.test(prompt);
+  const isMusic = /nasty\s*c|rap|hiphop|durban|beat|808|drill/i.test(prompt);
+  const isGrowthOrBiz = /business|job|farm|develop|growth|impact|climate|health|school/i.test(prompt);
 
-  // 1. PARIS / LIFESTYLE / TRAVEL SCENARIO
-  if (isParisOrTravel) {
-    const extractedText = quoteMatch
+  if (isParis) {
+    const script = quoteMatch
       ? quoteMatch[1]
-      : 'In Paris, living is an art form. From the morning espresso along the Seine to the quiet terracotta rooftops at dusk, every corner whispers poetry.';
-
-    const matchedTrack = matchAudioTrack(prompt, { genre: 'lofi' });
+      : 'Paris is never just a destination. It is a morning espresso on a quiet corner, warm sunlight across old stone, and the art of turning every ordinary walk into something unforgettable.';
 
     return {
-      title: 'Living in Paris: Art of the Everyday',
+      title: 'Living in Paris',
       visualStoryboard:
-        'A warm, sensory journey through Parisian life. Scene 1 opens with elegant golden-hour kinetic typography over soft café mist and Haussmann stone. Scene 2 transitions into a poetic reflection on romanticizing everyday cobblestone walks. Scene 3 captures the quiet magic of twilight along the Seine with glowing amber highlights.',
-      voiceoverScript: extractedText,
-      subtitles: extractedText,
+        'A bright editorial motion film opening on warm crimson-terracotta word cascades with floating Parisian medallions, snapping to crisp studio white split artwork of the Eiffel Tower & espresso cup, cutting via chevron iris into a sunset showcase of Paris moments.',
+      voiceoverScript: script,
+      subtitles: script,
       suggestedVoice: 'Aoede',
       suggestedTone: 'warm and conversational',
-      soundDesign: {
-        genre: 'lofi',
-        moodDescription: 'Warm vintage Parisian café Rhodes chords with gentle vinyl crackle and acoustic rhythm',
-        tempoBpm: 78,
-        scale: 'minor',
-        beatStyle: 'lofi-groove',
-        matchedTrack,
-      },
-      globalStyle: { primaryColor: '#f59e0b', fontFamily: 'Inter, system-ui, sans-serif' },
-      colorPalette: ['#f59e0b', '#d97706', '#fbbf24'],
+      soundDesign,
+      globalStyle: { primaryColor: '#e11d48', fontFamily: 'Inter, system-ui, sans-serif' },
+      colorPalette: ['#e11d48', '#f59e0b', '#0f172a'],
       scenes: [
         {
           durationRatio: 1,
-          layout: 'kinetic-hero',
-          sceneDescription:
-            'Warm golden-hour Paris morning aesthetic. Slow cinematic camera drift over subtle terracotta and hazelnut hues. Bold, elegant kinetic typography reads "LIVING IN PARIS" underlined by a soft honey-gold beam. Zero audio visualizers, pure atmospheric warmth.',
-          background: {
-            css: 'radial-gradient(circle at 60% 30%, rgba(245,158,11,0.22) 0%, transparent 60%), radial-gradient(circle at 20% 80%, rgba(217,119,6,0.15) 0%, transparent 50%), #0c0a09',
-            particleType: 'circles',
+          layout: 'bubble-stage',
+          sceneDescription: 'Vibrant coral-crimson background with words popping in staircase rhythm beside floating Parisian icon bubbles.',
+          canvas: {
+            mode: 'vibrant',
+            background: 'linear-gradient(135deg, #f43f5e 0%, #be123c 100%)',
+            textColor: '#ffffff',
+            accentColor: '#fde047',
           },
-          decorations: { glowColor: '#f59e0b', gridOpacity: 0.25, showVisualizer: false, cameraMotion: 'drift' },
+          decorations: { cameraMotion: 'push' },
           elements: [
+            { type: 'word-cascade', content: 'What if every morning felt like art?', highlightWord: 'art?', staggerStyle: 'staircase' },
             {
-              type: 'kinetic-title',
-              content: 'LIVING IN PARIS',
-              subcontent: 'Romanticizing the small, sensory moments of everyday life.',
-              accentColor: '#f59e0b',
-              animation: { type: 'slide-up', delayFrames: 2 },
-            },
-          ],
-        },
-        {
-          durationRatio: 1,
-          layout: 'quote-card',
-          sceneDescription:
-            'Atmospheric twilight drift. A frosted glassmorphism card floats gently with warm amber embers. High-contrast italicized typography reflects on finding magic in quiet morning rituals.',
-          background: {
-            css: 'radial-gradient(circle at 50% 50%, rgba(217,119,6,0.2) 0%, transparent 65%), #0c0a09',
-            particleType: 'circles',
-          },
-          decorations: { glowColor: '#fbbf24', gridOpacity: 0.2, cameraMotion: 'drift' },
-          elements: [
-            {
-              type: 'quote-card',
-              content: extractedText,
-              quoteAuthor: 'PARISIAN VLOG // REFLECTIONS',
-              accentColor: '#fbbf24',
-              animation: { type: 'pop', delayFrames: 2 },
-            },
-          ],
-        },
-        {
-          durationRatio: 1,
-          layout: 'story-bullets',
-          sceneDescription:
-            'Camera executes a gentle push-in across three staggered reflection cards in warm honey and charcoal tones, highlighting the sensory rhythm of Paris.',
-          background: {
-            css: 'radial-gradient(circle at 70% 40%, rgba(245,158,11,0.18) 0%, transparent 60%), #0c0a09',
-            particleType: 'circles',
-          },
-          decorations: { glowColor: '#f59e0b', gridOpacity: 0.25, cameraMotion: 'push' },
-          elements: [
-            {
-              type: 'story-bullets',
-              items: [
-                'Morning espresso in a quiet corner bistro',
-                'Haussmann rooftops glowing in terracotta twilight',
-                'The timeless rhythm of walks along the Seine',
+              type: 'bubble-cluster',
+              bubbles: [
+                { artwork: 'eiffel-paris', size: 'lg', x: 78, y: 34, bgColor: '#fef3c7' },
+                { artwork: 'cafe-espresso', size: 'md', x: 68, y: 66, bgColor: '#ffffff' },
+                { artwork: 'compass-journey', size: 'sm', x: 86, y: 68, bgColor: '#fde047' },
               ],
-              accentColor: '#f59e0b',
-              animation: { type: 'slide-up', delayFrames: 3 },
-            },
-          ],
-        },
-      ],
-    };
-  }
-
-  // 2. TECH / CODE / AI SCENARIO
-  if (isTechOrCode) {
-    const extractedText = quoteMatch
-      ? quoteMatch[1]
-      : 'We are no longer just writing software. We are engineering autonomous agents that reason, plan, and build the future in real time.';
-
-    const matchedTrack = matchAudioTrack(prompt, { genre: 'synthwave' });
-
-    return {
-      title: 'Autonomous AI: The Next Frontier',
-      visualStoryboard:
-        'A sleek, futuristic cyber-architectural visual narrative. Scene 1 opens with electric cyan kinetic typography over obsidian grids. Scene 2 breaks down core architectural shifts in a split stage. Scene 3 unveils exponential speed and autonomous agent milestones.',
-      voiceoverScript: extractedText,
-      subtitles: extractedText,
-      suggestedVoice: 'Charon',
-      suggestedTone: 'storytelling and narrative',
-      soundDesign: {
-        genre: 'synthwave',
-        moodDescription: 'Driving 16th-note analog bass arpeggios with retro neon brass leads and electro drums',
-        tempoBpm: 120,
-        scale: 'minor',
-        beatStyle: 'synth-arpeggio',
-        matchedTrack,
-      },
-      globalStyle: { primaryColor: '#38bdf8', fontFamily: 'Inter, system-ui, sans-serif' },
-      colorPalette: ['#38bdf8', '#818cf8', '#c084fc'],
-      scenes: [
-        {
-          durationRatio: 1,
-          layout: 'kinetic-hero',
-          sceneDescription:
-            'Obsidian cybernetic stage with electric cyan wireframe grid. Slow camera push-in towards a bold headline "AUTONOMOUS AGENTS" surrounded by subtle digital particle trails.',
-          background: {
-            css: 'radial-gradient(circle at 60% 40%, rgba(56,189,248,0.25) 0%, transparent 60%), #05070e',
-            particleType: 'lines',
-          },
-          decorations: { glowColor: '#38bdf8', gridOpacity: 0.5, showVisualizer: false, cameraMotion: 'push' },
-          elements: [
-            {
-              type: 'kinetic-title',
-              content: 'AUTONOMOUS AGENTS',
-              subcontent: 'Beyond simple prompts: self-directed AI workflows.',
-              accentColor: '#38bdf8',
-              animation: { type: 'slide-up', delayFrames: 2 },
             },
           ],
         },
         {
           durationRatio: 1,
-          layout: 'story-bullets',
-          sceneDescription:
-            'Lateral drift revealing three glowing technology cards highlighting architectural shifts.',
-          background: {
-            css: 'radial-gradient(circle at 40% 50%, rgba(129,140,248,0.2) 0%, transparent 60%), #05070e',
-            particleType: 'circles',
-          },
-          decorations: { glowColor: '#818cf8', gridOpacity: 0.45, cameraMotion: 'drift' },
+          layout: 'centered',
+          sceneDescription: 'Curtain wipe into crisp studio white split canvas pairing bold dark ink typography with an animated Parisian espresso illustration.',
+          transition: { type: 'curtain-wipe-left', color: '#f59e0b', durationFrames: 14 },
+          canvas: { mode: 'light', background: '#ffffff', textColor: '#0f172a', accentColor: '#e11d48', secondaryColor: '#f59e0b' },
+          decorations: { cameraMotion: 'pan-right' },
           elements: [
             {
-              type: 'story-bullets',
-              items: [
-                'Autonomous planning & multi-step execution',
-                'Self-healing code & test loops in sandbox',
-                '10x developer leverage and production speed',
+              type: 'split-showcase',
+              align: 'media-right',
+              kicker: 'Start the morning slowly',
+              content: 'Coffee & Cobblestones',
+              subcontent: 'Where ordinary routines turn into quiet rituals.',
+              artwork: 'cafe-espresso',
+            },
+          ],
+        },
+        {
+          durationRatio: 1,
+          layout: 'card-wave',
+          sceneDescription: 'Vibrant terracotta-gold color block wipe revealing three floating framed Paris moment cards waving upward.',
+          transition: { type: 'slide-push-up', color: '#be123c', durationFrames: 14 },
+          canvas: { mode: 'editorial', background: '#faf6f0', textColor: '#1c1917', accentColor: '#e11d48', secondaryColor: '#d97706' },
+          decorations: { cameraMotion: 'pull' },
+          elements: [
+            { type: 'kinetic-contrast', content: 'EVERY CORNER', kicker: 'Holds a quiet story', kickerPosition: 'bottom', kickerColor: '#e11d48' },
+            {
+              type: 'floating-cards',
+              cards: [
+                { title: 'Seine Walks', caption: 'Golden reflections along the river', artwork: 'eiffel-paris', accentColor: '#e11d48' },
+                { title: 'Corner Bistros', caption: 'Fresh croissants & warm espresso', artwork: 'cafe-espresso', accentColor: '#d97706' },
+                { title: 'Twilight Views', caption: 'City lights across old rooftops', artwork: 'city-horizon', accentColor: '#0f172a' },
               ],
-              accentColor: '#818cf8',
-              animation: { type: 'slide-up', delayFrames: 3 },
             },
+          ],
+        },
+        {
+          durationRatio: 1,
+          layout: 'centered',
+          sceneDescription: 'Chevron open transition into blurred globe/sunset backdrop framing a clean, wide poetic closing statement.',
+          transition: { type: 'chevron-open', color: '#e11d48', durationFrames: 14 },
+          canvas: { mode: 'blur-backdrop', background: '#1c1917', textColor: '#ffffff', accentColor: '#fbbf24', backdropArtwork: 'eiffel-paris' },
+          decorations: { cameraMotion: 'push' },
+          elements: [
+            { type: 'hero-statement', content: 'Paris stays with you', subcontent: 'Long after you walk home.', styleVariant: 'wide-cinematic' },
           ],
         },
       ],
     };
   }
 
-  // 3. MUSIC / HIP-HOP / BEAT SCENARIO
-  if (isMusicOrRap) {
-    const extractedQuote = quoteMatch
-      ? quoteMatch[1]
-      : 'I always knew the music was bigger than the city. Lyricism was the only ticket.';
-
-    const matchedTrack = matchAudioTrack(prompt, { genre: 'trap' });
-
-    return {
-      title: 'Nasty C: Durban to Global Fame',
-      visualStoryboard:
-        'A high-energy urban hip-hop visual story. Scene 1 opens with bold kinetic typography and a pulsing 32-bar trap 808 audio visualizer in cyan and gold. Scene 2 transitions into a floating frosted glassmorphism quote card. Scene 3 celebrates streaming milestones with a dynamic metric grid.',
-      voiceoverScript: extractedQuote,
-      subtitles: extractedQuote,
-      suggestedVoice: 'Charon',
-      suggestedTone: 'storytelling and narrative',
-      soundDesign: {
-        genre: 'trap',
-        moodDescription: 'Punchy Durban 808 trap beat with dark synth pads and hi-hat rolls',
-        tempoBpm: 88,
-        scale: 'minor',
-        beatStyle: 'trap-pulse',
-        matchedTrack,
-      },
-      globalStyle: { primaryColor: '#38bdf8' },
-      colorPalette: ['#38bdf8', '#fbbf24', '#a855f7'],
-      scenes: [
-        {
-          durationRatio: 1,
-          layout: 'kinetic-hero',
-          sceneDescription:
-            'Urban midnight atmosphere with electric cyan neon halos. Camera executes a slow push-in towards a bold kinetic title accompanied by a 32-bar audio equalizer visualizer bouncing in sync with the 808 sub-bass.',
-          background: {
-            css: 'radial-gradient(circle at 60% 40%, rgba(56,189,248,0.28) 0%, transparent 60%), #07080d',
-            particleType: 'circles',
-          },
-          decorations: { glowColor: '#38bdf8', gridOpacity: 0.55, showVisualizer: true, cameraMotion: 'push' },
-          elements: [
-            {
-              type: 'kinetic-title',
-              content: 'DURBAN TO DEF JAM',
-              subcontent: 'From South African cyphers to world stages.',
-              accentColor: '#38bdf8',
-              animation: { type: 'slide-up', delayFrames: 2 },
-            },
-            {
-              type: 'audio-visualizer',
-              accentColor: '#38bdf8',
-              animation: { type: 'fade', delayFrames: 5 },
-            },
-          ],
-        },
-        {
-          durationRatio: 1,
-          layout: 'quote-card',
-          sceneDescription:
-            'Lateral drift revealing a frosted glassmorphism quote card celebrating lyrical dedication.',
-          background: {
-            css: 'radial-gradient(circle at 40% 50%, rgba(251,191,36,0.22) 0%, transparent 60%), #07080d',
-            particleType: 'circles',
-          },
-          decorations: { glowColor: '#fbbf24', gridOpacity: 0.5, cameraMotion: 'drift' },
-          elements: [
-            {
-              type: 'quote-card',
-              content: extractedQuote,
-              quoteAuthor: 'NASTY C // DURBAN, SOUTH AFRICA',
-              accentColor: '#fbbf24',
-              animation: { type: 'pop', delayFrames: 2 },
-            },
-          ],
-        },
-      ],
-    };
-  }
-
-  // 4. GENERAL / UNIVERSAL SCENARIO (Clean, filmic, zero visualizers)
-  const defaultTitle = prompt.length > 35 ? prompt.slice(0, 35) + '...' : prompt;
-  const defaultScript = quoteMatch ? quoteMatch[1] : cleanPrompt;
-  const matchedTrack = matchAudioTrack(prompt, { genre: 'cinematic' });
+  // Generic dynamic multi-cut editorial storyboard tailored to ANY prompt
+  const words = cleanPrompt.split(/\s+/).filter(Boolean);
+  const shortTopic = words.slice(0, 5).join(' ') || 'Your Story';
+  const script = quoteMatch ? quoteMatch[1] : cleanPrompt;
+  const primaryArt = isTech ? 'neural-circuit' : isMusic ? 'vinyl-sound' : isGrowthOrBiz ? 'sprout-harvest' : 'compass-journey';
+  const secondArt = isTech ? 'rocket-launch' : isMusic ? 'camera-lens' : isGrowthOrBiz ? 'city-horizon' : 'globe-earth';
+  const accent = isTech ? '#2563eb' : isMusic ? '#7c3aed' : '#ef233c';
 
   return {
-    title: defaultTitle,
+    title: shortTopic,
     visualStoryboard:
-      `A bespoke cinematic exploration of ${defaultTitle}. Scene 1 opens with elegant kinetic typography establishing the core narrative. Scene 2 expands into an atmospheric reflection with glassmorphic depth and subtle illumination.`,
-    voiceoverScript: defaultScript,
-    subtitles: defaultScript,
-    suggestedVoice: 'Charon',
-    suggestedTone: 'storytelling and narrative',
-    soundDesign: {
-      genre: 'cinematic',
-      moodDescription: 'Deep orchestral sub impacts and sweeping documentary strings',
-      tempoBpm: 95,
-      scale: 'minor',
-      beatStyle: 'cinematic-pulse',
-      matchedTrack,
-    },
-    globalStyle: { primaryColor: '#38bdf8', fontFamily: 'Inter, system-ui, sans-serif' },
-    colorPalette: ['#38bdf8', '#818cf8', '#f8fafc'],
+      `Dynamic high-contrast visual cuts tailored to "${shortTopic}": staggered opening word cascade on vibrant color canvas, curtain wipe to crisp studio white split artwork, orbital spotlight focus, and chevron-reveal closing statement.`,
+    voiceoverScript: script,
+    subtitles: script,
+    suggestedVoice: isMusic ? 'Charon' : 'Puck',
+    suggestedTone: isMusic ? 'storytelling and narrative' : 'energetic and excited',
+    soundDesign,
+    globalStyle: { primaryColor: accent, fontFamily: 'Inter, system-ui, sans-serif' },
+    colorPalette: [accent, '#f59e0b', '#0f172a'],
     scenes: [
       {
         durationRatio: 1,
-        layout: 'kinetic-hero',
-        sceneDescription:
-          `Atmospheric opening with camera gently pushing into bold typography highlighting "${defaultTitle}". Clean framing, zero visualizers.`,
-        background: {
-          css: 'radial-gradient(circle at 60% 40%, rgba(56,189,248,0.22) 0%, transparent 60%), #070913',
-          particleType: 'circles',
+        layout: 'bubble-stage',
+        sceneDescription: 'Bold vivid gradient canvas with word-by-word kinetic opening and floating icon bubbles.',
+        canvas: {
+          mode: 'vibrant',
+          background: `linear-gradient(135deg, ${accent} 0%, #0f172a 140%)`,
+          textColor: '#ffffff',
+          accentColor: '#fde047',
         },
-        decorations: { glowColor: '#38bdf8', gridOpacity: 0.35, showVisualizer: false, cameraMotion: 'push' },
+        decorations: { cameraMotion: 'push' },
         elements: [
+          { type: 'word-cascade', content: shortTopic, staggerStyle: 'staircase' },
           {
-            type: 'kinetic-title',
-            content: defaultTitle.toUpperCase(),
-            subcontent: 'A cinematic exploration crafted from your creative vision.',
-            accentColor: '#38bdf8',
-            animation: { type: 'slide-up', delayFrames: 2 },
+            type: 'bubble-cluster',
+            bubbles: [
+              { artwork: primaryArt, size: 'lg', x: 77, y: 36, bgColor: '#ffffff' },
+              { artwork: secondArt, size: 'md', x: 67, y: 66, bgColor: '#fde047' },
+            ],
           },
         ],
       },
       {
         durationRatio: 1,
-        layout: 'quote-card',
-        sceneDescription:
-          'Lateral drift revealing a floating glassmorphic statement card centered with cinematic breathing room.',
-        background: {
-          css: 'radial-gradient(circle at 40% 50%, rgba(129,140,248,0.2) 0%, transparent 60%), #070913',
-          particleType: 'circles',
-        },
-        decorations: { glowColor: '#818cf8', gridOpacity: 0.3, cameraMotion: 'drift' },
+        layout: 'centered',
+        sceneDescription: 'Horizontal color-block wipe revealing a crisp studio white split composition with animated vector illustration.',
+        transition: { type: 'curtain-wipe-left', color: accent, durationFrames: 14 },
+        canvas: { mode: 'light', background: '#ffffff', textColor: '#0f172a', accentColor: accent, secondaryColor: '#f59e0b' },
+        decorations: { cameraMotion: 'pan-right' },
         elements: [
           {
-            type: 'quote-card',
-            content: defaultScript,
-            quoteAuthor: 'DIRECTOR CUT',
-            accentColor: '#818cf8',
-            animation: { type: 'pop', delayFrames: 2 },
+            type: 'split-showcase',
+            align: 'media-right',
+            kicker: 'Built with intention',
+            content: shortTopic,
+            subcontent: script.slice(0, 95) + (script.length > 95 ? '...' : ''),
+            artwork: primaryArt,
           },
+        ],
+      },
+      {
+        durationRatio: 1,
+        layout: 'orbital-stage',
+        sceneDescription: 'Circle iris reveal zooming into an animated orbital focus badge with curved text.',
+        transition: { type: 'circle-iris', color: accent, durationFrames: 14 },
+        canvas: { mode: 'editorial', background: '#f8fafc', textColor: '#0f172a', accentColor: accent },
+        decorations: { cameraMotion: 'pull' },
+        elements: [
+          { type: 'orbital-badge', content: shortTopic.toUpperCase().slice(0, 22), artwork: 'checkmark-seal' },
+        ],
+      },
+      {
+        durationRatio: 1,
+        layout: 'centered',
+        sceneDescription: 'Chevron open transition into blurred atmospheric backdrop closing with bold typographic contrast.',
+        transition: { type: 'chevron-open', color: accent, durationFrames: 14 },
+        canvas: { mode: 'blur-backdrop', background: '#0f172a', textColor: '#ffffff', accentColor: accent, backdropArtwork: secondArt },
+        decorations: { cameraMotion: 'push' },
+        elements: [
+          { type: 'kinetic-contrast', content: shortTopic.toUpperCase(), kicker: 'Crafted from your vision', kickerPosition: 'bottom', kickerColor: '#fde047' },
         ],
       },
     ],

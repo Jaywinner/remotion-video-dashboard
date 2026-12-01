@@ -328,30 +328,26 @@ async function runVideoJob(jobId, body) {
 
         const chapterProps = {
           durationSeconds: chapterDuration,
-          showChapterBadge: Boolean(plan.showChapterBadge),
-          showSubtitlesOverlay: Boolean(plan.showSubtitlesOverlay),
-          showProgressBar: Boolean(plan.showProgressBar),
-          chapterTitle: `${chapter.title}`,
           subtitles: chapter.narration,
-          globalStyle: plan.globalStyle || { primaryColor: '#38bdf8' },
-          scenes: [
+          globalStyle: plan.globalStyle || { primaryColor: '#ef233c' },
+          colorPalette: plan.colorPalette,
+          scenes: chapter.scenes || [
             {
-              background: {
-                css: chapter.background?.css || `radial-gradient(circle at ${40 + (i % 3) * 20}% ${30 + (i % 2) * 20}%, rgba(56,189,248,0.22) 0%, transparent 60%), #07080d`,
+              layout: chapter.layout || (i % 2 === 0 ? 'centered' : 'orbital-stage'),
+              transition: chapter.transition || { type: 'curtain-wipe-left', color: '#ef233c', durationFrames: 14 },
+              canvas: chapter.canvas || {
+                mode: i % 2 === 0 ? 'vibrant' : 'light',
+                background: i % 2 === 0 ? 'linear-gradient(135deg, #f43f5e 0%, #be123c 100%)' : '#ffffff',
+                textColor: i % 2 === 0 ? '#ffffff' : '#0f172a',
+                accentColor: plan.globalStyle?.primaryColor || '#ef233c',
               },
-              decorations: chapter.decorations || { glowColor: plan.globalStyle?.primaryColor || '#38bdf8', gridOpacity: 0.5 },
-              characterConcept: chapter.characterConcept,
-              overlayEffects: chapter.overlayEffects || ['glow'],
+              decorations: chapter.decorations || { cameraMotion: 'push' },
               elements: chapter.elements || [
                 {
-                  type: 'badge',
-                  content: `CHAPTER ${chapterNum}`,
-                  style: { fontSize: 22, fontWeight: 800, color: plan.globalStyle?.primaryColor || '#38bdf8', border: `1.5px solid ${plan.globalStyle?.primaryColor || '#38bdf8'}`, padding: '6px 20px', borderRadius: 999, marginBottom: 20 },
-                },
-                {
-                  type: 'text',
+                  type: 'kinetic-contrast',
+                  kicker: `Part ${chapterNum}`,
+                  kickerPosition: 'top',
                   content: chapter.title,
-                  style: { fontSize: 72, fontWeight: 900, color: '#ffffff', maxWidth: 1300 },
                 },
               ],
             },
@@ -490,23 +486,16 @@ async function runVideoJob(jobId, body) {
 
     const finalCanvasProps = {
       durationSeconds: calculatedDuration,
-      showChapterBadge: Boolean(plan.showChapterBadge),
-      showSubtitlesOverlay: Boolean(plan.showSubtitlesOverlay),
-      showProgressBar: Boolean(plan.showProgressBar),
-      chapterTitle: plan.title,
       subtitles: plan.subtitles || plan.voiceoverScript,
-      globalStyle: plan.globalStyle || { primaryColor: '#38bdf8' },
+      globalStyle: plan.globalStyle || { primaryColor: '#ef233c' },
       colorPalette: plan.colorPalette,
-      transitions: plan.transitionEffects,
-      animationStyles: plan.animationStyles,
-      characterDescriptions: plan.characterDescriptions,
       scenes: plan.scenes && plan.scenes.length > 0 ? plan.scenes : [
         {
           durationRatio: 1,
-          background: { css: 'radial-gradient(circle at 60% 40%, rgba(56,189,248,0.25) 0%, transparent 60%), #07080d' },
+          layout: 'centered',
+          canvas: { mode: 'vibrant', background: 'linear-gradient(135deg, #f43f5e 0%, #dc2626 100%)', textColor: '#ffffff', accentColor: '#fde047' },
           elements: [
-            
-            { type: 'text', content: plan.title, style: { fontSize: 76, fontWeight: 900, color: '#ffffff', maxWidth: 1300 } },
+            { type: 'word-cascade', content: plan.title },
           ],
         },
       ],
