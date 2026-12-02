@@ -1,6 +1,7 @@
 node_modules/
 dist/
 output/
+remotion-bundle/
 video/node_modules/
 video/public/audio/**/*.wav
 video/public/audio/*.wav

@@ -2,7 +2,7 @@ import express from 'express';
 import cors from 'cors';
 import multer from 'multer';
 import os from 'os';
-import { mkdir, readFile, writeFile } from 'fs/promises';
+import { mkdir, readFile, writeFile, unlink } from 'fs/promises';
 import { join, dirname, extname } from 'path';
 import { randomUUID } from 'crypto';
 import { fileURLToPath } from 'url';
@@ -92,10 +92,30 @@ app.get('*', (req, res, next) => {
   });
 });
 
+const PREBUILT_BUNDLE_DIR = join(__dirname, 'remotion-bundle');
+const IS_CLOUD_LOW_MEM = Boolean(process.env.RENDER) || os.totalmem() < 2 * 1024 ** 3;
+const RENDER_CHROMIUM_OPTIONS =
+  process.platform === 'linux'
+    ? {
+        gl: 'swangle',
+        disableWebSecurity: true,
+        flags: {
+          'disable-dev-shm-usage': true,
+          'no-sandbox': true,
+          'disable-setuid-sandbox': true,
+          'disk-cache-size': '33554432',
+          'js-flags': '--max-old-space-size=192',
+        },
+      }
+    : undefined;
+
 let bundlePromise = null;
 const jobs = new Map();
 
 function getBundleLocation(onProgress) {
+  if (fs.existsSync(join(PREBUILT_BUNDLE_DIR, 'index.html'))) {
+    return Promise.resolve(PREBUILT_BUNDLE_DIR);
+  }
   if (!bundlePromise) {
     bundlePromise = bundle({
       entryPoint: REMOTION_ENTRY,
@@ -261,7 +281,7 @@ async function runVideoJob(jobId, body) {
     const resolvedStyle = reviewedPlan?.templateStyle || (templateStyle === 'story-mode' ? 'story-mode' : 'motion-graphics');
     const resolvedRatio = reviewedPlan?.aspectRatio || aspectRatio || (resolvedStyle === 'story-mode' ? '9:16' : '16:9');
     const isLongform = mode === 'longform' || Number(targetDurationMinutes) > 2;
-    const cpuCount = Math.max(2, Math.min(4, os.cpus().length));
+    const cpuCount = IS_CLOUD_LOW_MEM ? 1 : Math.max(2, Math.min(4, os.cpus().length));
 
     updateJob(jobId, {
       status: 'running',
@@ -397,6 +417,7 @@ async function runVideoJob(jobId, body) {
           serveUrl,
           id: 'FreeformCanvas',
           inputProps: chapterProps,
+          ...(RENDER_CHROMIUM_OPTIONS ? { chromiumOptions: RENDER_CHROMIUM_OPTIONS } : {}),
         });
 
         const rawChapterLocation = join(OUTPUT_DIR, `raw-${jobId}-ch${chapterNum}.mp4`);
@@ -415,9 +436,10 @@ async function runVideoJob(jobId, body) {
           imageFormat: 'jpeg',
           jpegQuality: 80,
           concurrency: cpuCount,
-          scale: quality === 'fast' ? 0.75 : 1,
+          scale: quality === 'fast' ? (IS_CLOUD_LOW_MEM ? 0.67 : 0.75) : 1,
           outputLocation: rawChapterLocation,
           inputProps: chapterProps,
+          ...(RENDER_CHROMIUM_OPTIONS ? { chromiumOptions: RENDER_CHROMIUM_OPTIONS } : {}),
         });
 
         let chapterBgAudio = uploadedAudioPath || null;
@@ -548,6 +570,7 @@ async function runVideoJob(jobId, body) {
       serveUrl,
       id: 'FreeformCanvas',
       inputProps: finalCanvasProps,
+      ...(RENDER_CHROMIUM_OPTIONS ? { chromiumOptions: RENDER_CHROMIUM_OPTIONS } : {}),
     });
 
     const id = randomUUID();
@@ -564,9 +587,10 @@ async function runVideoJob(jobId, body) {
       imageFormat: 'jpeg',
       jpegQuality: 80,
       concurrency: cpuCount,
-      scale: quality === 'fast' ? 0.75 : 1,
+      scale: quality === 'fast' ? (IS_CLOUD_LOW_MEM ? 0.67 : 0.75) : 1,
       outputLocation: rawOutputLocation,
       inputProps: finalCanvasProps,
+      ...(RENDER_CHROMIUM_OPTIONS ? { chromiumOptions: RENDER_CHROMIUM_OPTIONS } : {}),
       onProgress: ({ progress, renderedFrames }) => {
         const now = Date.now();
         if (now - lastSent < 200 && progress < 1) return;
@@ -616,6 +640,7 @@ async function runVideoJob(jobId, body) {
       outputPath: finalOutputLocation,
       bgMusicVolume: Number(bgMusicVolume) || 0.22,
     });
+    unlink(rawOutputLocation).catch(() => {});
 
     const videoRecord = {
       id,
@@ -932,7 +957,13 @@ ensureAudioLibrary();
 app.listen(PORT, () => {
   console.log(`🎬 Remotion Video Dashboard API running on http://localhost:${PORT}`);
   // Pre-warm the Remotion bundle in the background for instant rendering
-  getBundleLocation()
-    .then(() => console.log('⚡ Remotion bundle pre-warmed & ready for instant rendering!'))
-    .catch((err) => console.warn('Bundle pre-warm note:', err.message));
+  if (fs.existsSync(join(PREBUILT_BUNDLE_DIR, 'index.html'))) {
+    console.log('⚡ Using pre-built Remotion bundle (zero startup memory spike)!');
+  } else if (!IS_CLOUD_LOW_MEM) {
+    getBundleLocation()
+      .then(() => console.log('⚡ Remotion bundle pre-warmed & ready for instant rendering!'))
+      .catch((err) => console.warn('Bundle pre-warm note:', err.message));
+  } else {
+    console.log('☁️ Cloud low-memory mode active: Remotion bundle will load on demand.');
+  }
 });

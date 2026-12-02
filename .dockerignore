@@ -1,0 +1,10 @@
+node_modules
+video/node_modules
+output
+dist
+remotion-bundle
+.git
+.env
+*.log
+video/public/audio/*.wav
+video/public/audio/**/*.wav
