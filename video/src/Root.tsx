@@ -48,7 +48,12 @@ export const RemotionRoot: React.FC = () => {
         defaultProps={defaultFreeformProps}
         calculateMetadata={({ props }) => {
           const seconds = Math.max(4, Math.min(1800, Number(props.durationSeconds) || 15));
-          return { durationInFrames: Math.round(seconds * FPS) };
+          const isPortrait = props.aspectRatio === '9:16';
+          return {
+            durationInFrames: Math.round(seconds * FPS),
+            width: isPortrait ? 1080 : 1920,
+            height: isPortrait ? 1920 : 1080,
+          };
         }}
       />
 

@@ -328,6 +328,35 @@ export const MotionArtwork: React.FC<ArtworkProps> = ({
         </svg>
       );
 
+    case 'character-hero':
+    case 'character-story': {
+      const blinkScaleY = frame % 95 > 90 ? 0.15 : 1;
+      const headTilt = Math.sin(frame / 28) * 3;
+      return (
+        <svg width={size} height={size} viewBox="0 0 400 400" style={{ transform: `translateY(${floatY * 0.6}px)` }}>
+          <circle cx="200" cy="205" r="145" fill={accentColor} opacity="0.16" />
+          {/* Shoulders / Hoodie */}
+          <path d="M95 365 C105 275 145 252 200 252 C255 252 295 275 305 365 Z" fill={accentColor} />
+          <path d="M165 256 L200 296 L235 256" fill="none" stroke="#ffffff" strokeWidth="5" opacity="0.7" />
+          {/* Animated Head */}
+          <g transform={`rotate(${headTilt} 200 175)`}>
+            {/* Hair / Hood */}
+            <circle cx="200" cy="162" r="82" fill={inkColor} />
+            {/* Face */}
+            <circle cx="200" cy="178" r="64" fill="#fcd34d" opacity="0.95" />
+            <circle cx="200" cy="178" r="64" fill="#fde68a" opacity="0.7" />
+            {/* Expressive Eyes with Natural Blink */}
+            <ellipse cx="176" cy="172" rx="9" ry={11 * blinkScaleY} fill="#0f172a" />
+            <ellipse cx="224" cy="172" rx="9" ry={11 * blinkScaleY} fill="#0f172a" />
+            <circle cx="179" cy="168" r="3" fill="#ffffff" />
+            <circle cx="227" cy="168" r="3" fill="#ffffff" />
+            {/* Warm Smile */}
+            <path d="M180 202 Q200 220 220 202" fill="none" stroke="#0f172a" strokeWidth="5.5" strokeLinecap="round" />
+          </g>
+        </svg>
+      );
+    }
+
     case 'abstract-waves':
     default:
       return (

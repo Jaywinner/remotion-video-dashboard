@@ -4,9 +4,6 @@ import { matchAudioTrack } from './audioLibrary.js';
 const DIRECTOR_MODEL = 'gemini-3.8-flash';
 const FALLBACK_MODEL = 'gemini-3.5-flash';
 
-/**
- * Extract plain text robustly from Interactions API response across SDK revisions
- */
 function extractInteractionText(interaction) {
   if (!interaction) return '';
   if (typeof interaction.output_text === 'string' && interaction.output_text.trim()) {
@@ -30,13 +27,140 @@ function extractInteractionText(interaction) {
   return '';
 }
 
+function buildMotionGraphicsInstruction() {
+  return `You are an elite motion-graphics film director crafting fast-paced, broadcast-grade visual explainers and editorial reels (think Apple keynotes, Vox explainers, brand films with rich imagery, characters, and animated graphics).
+
+SELECTED TEMPLATE: "motion-graphics"
+
+STRICT RULES:
+1. VOICEOVER SCRIPT:
+   - Extract or write ONLY natural spoken narration.
+   - NEVER include meta-instructions ("make a video", "narrator says", "show white background").
+   - If the prompt includes exact quoted dialogue, polish and keep those spoken words cleanly.
+
+2. HIGH-CONTRAST EDITORIAL CUTS (NO DARK SLIDE TEMPLATES):
+   - Generate 4 to 7 fast-moving visual cuts (scenes) matching the beat of the narration (~2 to 4s per cut).
+   - Alternate ` + '`canvas.mode`' + ` across cuts:
+     * "light": Crisp studio white (#ffffff) with dark ink (#0f172a) and punchy color accent.
+     * "vibrant": Bold saturated color block ("linear-gradient(135deg, #f43f5e 0%, #dc2626 100%)", cobalt "#2563eb", emerald "#059669", amber "#d97706") with contrasting typography.
+     * "editorial": Warm cream/sand ("#faf6f0") with charcoal typography (#1c1917).
+     * "blur-backdrop": Rich Gaussian-blurred atmospheric artwork (` + '`backdropArtwork`' + `) behind centered text.
+     * "dark": Deep obsidian (#090d16) only where dramatic contrast belongs.
+   - Never use the same canvas mode or layout twice in a row!
+
+3. REAL MOTION-GRAPHICS TRANSITIONS:
+   Set ` + '`transition.type`' + ` on scenes 2+:
+   "curtain-wipe-left" | "curtain-wipe-up" | "chevron-open" | "circle-iris" | "slide-push-left" | "slide-push-up" | "zoom-through" | "cross-dissolve"
+
+4. RICH ELEMENTS WITH BESPOKE AI IMAGES, CHARACTERS & ANIMATIONS:
+   You CAN include ` + '`imagePrompt`' + ` on elements/cards/bubbles to generate bespoke editorial photos or stylized 3D/illustrated characters seamlessly inside Motion Graphics! Always also include a fallback ` + '`artwork`' + ` key:
+   - "word-cascade": { type: "word-cascade", content: "What if every street told a story?", highlightWord: "story?", staggerStyle: "staircase" | "inline" | "punch" }
+   - "split-showcase": { type: "split-showcase", align: "media-left" | "media-right", kicker: "Lead line", content: "Big Punchline", subcontent: "Supporting detail", artwork: "<artworkKey>", imagePrompt: "<Optional: Crisp studio subject photo or stylized character illustration matching this beat>" }
+   - "character-spotlight": { type: "character-spotlight", characterName: "Character/Subject Name", content: "Short visual callout", artwork: "character-hero", imagePrompt: "<Optional: Expressive 3D/editorial character portrait on clean background>" }
+   - "kinetic-contrast": { type: "kinetic-contrast", kicker: "Smaller contrast line", content: "GIANT HEADLINE", kickerPosition: "top" | "bottom" }
+   - "orbital-badge": { type: "orbital-badge", content: "CURVED RING TITLE", artwork: "<artworkKey>" }
+   - "floating-cards": { type: "floating-cards", cards: [{ title: "Card Title", caption: "Short detail", artwork: "<artworkKey>", imagePrompt: "<Optional crisp visual prompt for this card>", accentColor: "#ef233c" }] }
+   - "bubble-cluster": { type: "bubble-cluster", bubbles: [{ artwork: "<artworkKey>", imagePrompt: "<Optional portrait or object>", size: "lg" | "md" | "sm", x: 74, y: 36, bgColor: "#fde047" }] }
+   - "hero-statement": { type: "hero-statement", content: "Single Word or Wide Punchline", styleVariant: "soft-fade-word" | "wide-cinematic" }
+   - "audio-visualizer": ONLY if prompt is about music, DJing, beats, rap, or audio production!
+
+5. VALID FALLBACK ARTWORK KEYS:
+   "eiffel-paris" | "cafe-espresso" | "globe-earth" | "city-horizon" | "sprout-harvest" | "neural-circuit" | "rocket-launch" | "vinyl-sound" | "mountain-peak" | "compass-journey" | "heart-community" | "checkmark-seal" | "abstract-waves" | "camera-lens" | "character-hero"
+
+RETURN ONLY VALID JSON:
+{
+  "templateStyle": "motion-graphics",
+  "title": "<Punchy 3-6 word title>",
+  "visualStoryboard": "<Plain summary of visual arc, transitions, images & characters>",
+  "voiceoverScript": "<Pure spoken narration only>",
+  "subtitles": "<Same clean narration text>",
+  "suggestedVoice": "Charon" | "Puck" | "Kore" | "Aoede" | "Leda" | "Fenrir" | "Orus" | "Zephyr",
+  "suggestedTone": "warm and conversational" | "storytelling and narrative" | "energetic and excited" | "calm and relaxed" | "dramatic and intense",
+  "soundDesign": {
+    "genre": "lofi" | "cinematic" | "inspiring" | "synthwave" | "trap",
+    "moodDescription": "<Describe instrumentation & vibe>",
+    "tempoBpm": 95,
+    "scale": "major" | "minor",
+    "beatStyle": "lofi-groove" | "cinematic-pulse" | "piano-melody" | "synth-arpeggio" | "trap-pulse"
+  },
+  "globalStyle": { "primaryColor": "<Hex>", "fontFamily": "Inter, system-ui, sans-serif" },
+  "colorPalette": ["<Hex 1>", "<Hex 2>", "<Hex 3>"],
+  "scenes": [ ... ]
+}`;
+}
+
+function buildStoryModeInstruction() {
+  return `You are a Pixar / Disney-caliber short-film writer, storyboard artist, and cinematography director.
+
+SELECTED TEMPLATE: "story-mode"
+Style Reference: Emotional, character-driven 3D animated vertical/widescreen short films (9:16 Reels / YouTube Shorts aesthetic), telling a vivid visual story with recurring consistent characters across scenes, soft volumetric lighting, close-up emotion cuts, and warm conversational narration.
+
+STRICT RULES:
+1. STORY & SPOKEN NARRATION:
+   - Transform the user's prompt into an emotional, tightly paced short story script.
+   - Keep "voiceoverScript" pure, evocative spoken dialogue/narration — NEVER include camera directions or visual instructions inside the spoken words!
+
+2. CHARACTER & ART BIBLE (characterBible):
+   - Lock the art aesthetic in "characterBible.artStyle" (default: "Pixar and Disney 3D animated short film aesthetic, soft volumetric lighting, rich textures, expressive facial animation, shallow depth of field").
+   - Define 1 to 3 consistent recurring "characters" ({ name, role, visualDescription }) with VERY specific, repeatable clothing, hair, age, and distinctive features so image generation preserves the exact same characters across every scene!
+
+3. CONTINUOUS VISUAL STORYBOARD (5 to 8 Cinematic Story Beats):
+   Every scene MUST have:
+   - "layout": "story-frame"
+   - "narrationCue": The short line/moment of narration happening over this visual shot.
+   - "sceneDescription": Detailed cinematographer breakdown (framing, expression, lighting).
+   - "imagePrompt": Explicit 3D Pixar-style visual scene prompt naming the exact characters + wardrobe + action + shot type (Close-up / Wide Shot / Over-the-Shoulder) + lighting atmosphere! (NEVER mention embedded text/captions inside the imagePrompt!)
+   - "decorations.cameraMotion": Rotate smoothly across "slow-zoom-in" | "slow-zoom-out" | "pan-left" | "pan-right" | "gentle-drift".
+   - "transition": Seamless film transitions ("cross-dissolve" | "zoom-through" | "fade-black" | "slide-push-left", durationFrames: 14).
+   - "canvas": { mode: "story-cinema", background: "#050609", textColor: "#ffffff", accentColor: "#fde047", backdropArtwork: "<fallback artworkKey>" }
+   - "elements": [] (clean full-bleed film imagery, no boxes or clutter!)
+
+RETURN ONLY VALID JSON:
+{
+  "templateStyle": "story-mode",
+  "title": "<Evocative Short Film Title>",
+  "characterBible": {
+    "artStyle": "Pixar and Disney 3D animated short film aesthetic, soft volumetric cinematic lighting, expressive eyes and faces, warm tactile textures, shallow depth of field",
+    "characters": [
+      {
+        "name": "Character Name",
+        "role": "Protagonist / Companion",
+        "visualDescription": "Detailed appearance, exact hair color/style, clothing details, accessories"
+      }
+    ]
+  },
+  "visualStoryboard": "<Narrative visual progression across the film's opening, time passage/conflicts, and emotional ending>",
+  "voiceoverScript": "<Evocative spoken narration or character dialogue only>",
+  "subtitles": "<Same spoken narration text>",
+  "suggestedVoice": "Aoede" | "Charon" | "Kore" | "Leda" | "Fenrir" | "Puck",
+  "suggestedTone": "storytelling and narrative" | "warm and conversational" | "dramatic and intense",
+  "soundDesign": {
+    "genre": "cinematic" | "inspiring" | "lofi",
+    "moodDescription": "<Emotional film score mood, e.g. 'Warm poignant piano and gentle strings swelling softly'>",
+    "tempoBpm": 85,
+    "scale": "minor" | "major",
+    "beatStyle": "cinematic-pulse"
+  },
+  "globalStyle": { "primaryColor": "#fde047", "fontFamily": "Inter, system-ui, sans-serif" },
+  "colorPalette": ["#fde047", "#f59e0b", "#38bdf8"],
+  "scenes": [
+    {
+      "durationRatio": 1,
+      "layout": "story-frame",
+      "narrationCue": "<Line spoken during this shot>",
+      "sceneDescription": "<Shot description & camera movement>",
+      "imagePrompt": "<Full 3D Pixar-style visual shot description mentioning characters cleanly>",
+      "transition": { "type": "cross-dissolve", "durationFrames": 14 },
+      "canvas": { "mode": "story-cinema", "background": "#050609", "textColor": "#ffffff", "accentColor": "#fde047", "backdropArtwork": "character-story" },
+      "decorations": { "cameraMotion": "slow-zoom-in" },
+      "elements": []
+    }
+  ]
+}`;
+}
+
 /**
- * AI Director:
- * Plans fast-paced, studio-grade motion-graphics videos inspired by Vox / Apple / editorial reels:
- * - Alternates crisp white, vivid saturated color-block, warm editorial, blurred scenic, and dark canvases.
- * - Uses physical wipe, chevron, circle iris, and slide-push transitions between overlapping scenes.
- * - Designs 4 to 7 bespoke rapid cuts using word cascades, split artwork showcases, orbital badges,
- *   high-contrast typographic cuts, and floating visual showcase cards.
+ * AI Director: Supports both "motion-graphics" and "story-mode" templates.
  */
 export async function directVideoPrompt({
   apiKey,
@@ -44,90 +168,22 @@ export async function directVideoPrompt({
   durationSeconds = 15,
   isLongform = false,
   targetDurationMinutes = 5,
+  templateStyle = 'motion-graphics',
+  aspectRatio,
 }) {
   const client = new GoogleGenAI({ apiKey });
+  const resolvedStyle = templateStyle === 'story-mode' ? 'story-mode' : 'motion-graphics';
+  const resolvedRatio = aspectRatio || (resolvedStyle === 'story-mode' ? '9:16' : '16:9');
 
-  const systemInstruction = `You are an elite motion-graphics film director crafting fast-paced, broadcast-grade visual explainers and editorial stories (think Apple keynotes, Vox explainers, studio brand films).
+  const systemInstruction =
+    resolvedStyle === 'story-mode' ? buildStoryModeInstruction() : buildMotionGraphicsInstruction();
 
-STRICT RULES:
-1. VOICEOVER SCRIPT:
-   - Extract or write ONLY natural spoken narration.
-   - NEVER include meta-instructions ("make a video", "narrator says", "show white background", "add upbeat music").
-   - If the prompt includes exact quoted dialogue, polish and keep those spoken words cleanly.
-
-2. BREAK OUT OF DARK SLIDE TEMPLATES:
-   - NEVER generate generic "dark gradient box + quote card + bullet list" slide decks.
-   - Generate 4 to 7 fast-moving visual cuts (scenes) that match the beat of the narration (~2 to 4 seconds per cut).
-   - Contrast scenes boldly from cut to cut using ` + '`canvas.mode`' + `:
-     * "light": Crisp pure studio white (#ffffff) with bold dark ink (#0f172a) and punchy color accent.
-     * "vibrant": Bold saturated color block (e.g. "linear-gradient(135deg, #f43f5e 0%, #dc2626 100%)", cobalt "#2563eb", emerald "#059669", amber "#d97706") with white/dark ink contrast.
-     * "editorial": Warm cream/sand ("#faf6f0") with charcoal typography (#1c1917).
-     * "blur-backdrop": Rich Gaussian-blurred atmospheric artwork (` + '`backdropArtwork`' + `) behind floating centered text.
-     * "dark": Deep obsidian (#090d16) — use sparingly, only where moody contrast makes sense!
-   - Never use the same canvas mode or layout twice in a row!
-
-3. REAL MOTION-GRAPHICS TRANSITIONS BETWEEN EVERY CUT:
-   Set ` + '`transition.type`' + ` on scenes (scene 2 onward) choosing varied kinetic cuts:
-   - "curtain-wipe-left" | "curtain-wipe-up" | "chevron-open" | "circle-iris" | "slide-push-left" | "slide-push-up" | "zoom-through" | "cross-dissolve"
-   Include ` + '`transition.color`' + ` (bold hex accent matching the wipe ribbon) and ` + '`durationFrames`' + ` (12-16).
-
-4. EXPRESSIVE ELEMENT TYPES (Choose diverse compositions tailored to the topic):
-   - "word-cascade": { type: "word-cascade", content: "What if every street told a story?", highlightWord: "story?", staggerStyle: "staircase" | "inline" | "punch" }
-   - "split-showcase": { type: "split-showcase", align: "media-left" | "media-right", kicker: "Smaller Lead", content: "Big Punchline", subcontent: "Supporting insight", artwork: "<artworkKey>" }
-   - "kinetic-contrast": { type: "kinetic-contrast", kicker: "Smaller upper or lower contrast line", content: "GIANT HEADLINE", kickerPosition: "top" | "bottom" }
-   - "orbital-badge": { type: "orbital-badge", content: "CURVED RING TITLE", artwork: "<artworkKey>" }
-   - "floating-cards": { type: "floating-cards", cards: [{ title: "Card Title", caption: "Short detail", artwork: "<artworkKey>", accentColor: "#ef233c" }] } (3-4 cards!)
-   - "bubble-cluster": { type: "bubble-cluster", bubbles: [{ artwork: "<artworkKey>", size: "lg" | "md" | "sm", x: 74, y: 36, bgColor: "#fde047" }] } (pair with "word-cascade" on layout "bubble-stage"!)
-   - "hero-statement": { type: "hero-statement", content: "Single Word or Wide Punchline", styleVariant: "soft-fade-word" | "wide-cinematic" }
-   - "metric-grid" / "story-bullets" / "quote-card": Use sparingly when stats, milestones, or quotes truly call for it.
-   - "audio-visualizer": ONLY allowed if the prompt is specifically about music, DJing, beats, rap, or audio production! NEVER put audio visualizers in lifestyle, travel, food, business, history, or tech videos.
-
-5. VALID ARTWORK KEYS (` + '`artwork`' + ` / ` + '`backdropArtwork`' + `):
-   Pick the exact key matching each moment's subject:
-   "eiffel-paris" | "cafe-espresso" | "globe-earth" | "city-horizon" | "sprout-harvest" | "neural-circuit" | "rocket-launch" | "vinyl-sound" | "mountain-peak" | "compass-journey" | "heart-community" | "checkmark-seal" | "abstract-waves" | "camera-lens"
-
-6. RETURN ONLY VALID JSON matching this structure:
-{
-  "title": "<Punchy 3-6 word title>",
-  "visualStoryboard": "<Fresh, plain-language summary of the actual scene sequence, transitions, and color shifts — never copy stock phrases>",
-  "voiceoverScript": "<Pure spoken dialogue/narration only>",
-  "subtitles": "<Same clean spoken narration text>",
-  "suggestedVoice": "Charon" | "Puck" | "Kore" | "Aoede" | "Leda" | "Fenrir" | "Orus" | "Zephyr",
-  "suggestedTone": "warm and conversational" | "storytelling and narrative" | "energetic and excited" | "calm and relaxed" | "dramatic and intense",
-  "soundDesign": {
-    "genre": "lofi" | "cinematic" | "inspiring" | "synthwave" | "trap",
-    "moodDescription": "<Describe instrumentation & vibe fitting the prompt>",
-    "tempoBpm": 95,
-    "scale": "major" | "minor",
-    "beatStyle": "lofi-groove" | "cinematic-pulse" | "piano-melody" | "synth-arpeggio" | "trap-pulse"
-  },
-  "globalStyle": { "primaryColor": "<Hex>", "fontFamily": "Inter, system-ui, sans-serif" },
-  "colorPalette": ["<Hex 1>", "<Hex 2>", "<Hex 3>"],
-  "scenes": [
-    {
-      "durationRatio": 1,
-      "layout": "bubble-stage" | "split-showcase" | "centered" | "orbital-stage" | "card-wave" | "editorial-offset",
-      "hideCaptions": false,
-      "sceneDescription": "<Describe what happens in this cut: background theme, transition, artwork, typography motion>",
-      "transition": { "type": "curtain-wipe-left", "color": "#dc2626", "durationFrames": 14 },
-      "canvas": {
-        "mode": "vibrant" | "light" | "editorial" | "blur-backdrop" | "dark",
-        "background": "<CSS background>",
-        "textColor": "<#ffffff or #0f172a>",
-        "accentColor": "<Hex>",
-        "secondaryColor": "<Hex>",
-        "pattern": "none" | "subtle-dots" | "minimal-grid",
-        "backdropArtwork": "<optional artworkKey when mode is blur-backdrop>"
-      },
-      "decorations": { "cameraMotion": "push" | "pull" | "pan-left" | "pan-right" | "drift" },
-      "elements": [ ... ]
-    }
-  ]
-}`;
-
-  const promptInput = isLongform
-    ? `User Long-Form YouTube Direction (~${targetDurationMinutes} minutes):\n"""${prompt}"""\nAuthor a multi-chapter documentary with expressive modern motion-graphics cuts, transitions, and chapter-matched artwork. Ensure chapters include rich 'elements', 'canvas', and 'transition' properties.`
-    : `User Video Direction (~${durationSeconds} seconds):\n"""${prompt}"""\nDesign a truly unique, high-contrast motion-graphics film with 4 to 7 kinetic cuts, physical wipe/chevron transitions, and custom visual storytelling matching the prompt's exact world.`;
+  const promptInput =
+    resolvedStyle === 'story-mode'
+      ? `Target Template: STORY MODE (${resolvedRatio}, ~${isLongform ? targetDurationMinutes + 'm' : durationSeconds + 's'}).\nUser Story Concept:\n"""${prompt}"""\nAuthor the characterBible, pure spoken story script, and 5 to 8 sequential 3D Pixar-style story scenes with detailed imagePrompts.`
+      : isLongform
+      ? `Target Template: MOTION GRAPHICS (${resolvedRatio}, ~${targetDurationMinutes} minutes).\nUser Direction:\n"""${prompt}"""\nAuthor a multi-chapter documentary script and dynamic high-contrast motion-graphics scenes with bespoke imagePrompts and transitions.`
+      : `Target Template: MOTION GRAPHICS (${resolvedRatio}, ~${durationSeconds} seconds).\nUser Direction:\n"""${prompt}"""\nAuthor 4 to 7 bespoke high-contrast motion-graphics cuts with geometric wipe/chevron transitions, characters/images where impactful, and pure spoken script.`;
 
   try {
     let interaction;
@@ -160,6 +216,8 @@ STRICT RULES:
       .trim();
 
     const parsed = JSON.parse(cleaned);
+    parsed.templateStyle = resolvedStyle;
+    parsed.aspectRatio = resolvedRatio;
     if (parsed.voiceoverScript) {
       parsed.voiceoverScript = cleanScriptString(parsed.voiceoverScript);
     }
@@ -167,14 +225,14 @@ STRICT RULES:
       parsed.subtitles = parsed.voiceoverScript;
     }
     if (!parsed.soundDesign) {
-      parsed.soundDesign = inferSoundDesignFromPrompt(prompt);
+      parsed.soundDesign = inferSoundDesignFromPrompt(prompt, resolvedStyle);
     }
 
     parsed.soundDesign.matchedTrack = matchAudioTrack(prompt, parsed.soundDesign);
     return parsed;
   } catch (err) {
     console.warn('AI Director API call or parse failed, using dynamic fallback plan:', err.message);
-    return createFallbackDirectorPlan(prompt, durationSeconds);
+    return createFallbackDirectorPlan(prompt, durationSeconds, resolvedStyle, resolvedRatio);
   }
 }
 
@@ -187,7 +245,16 @@ function cleanScriptString(str) {
     .trim();
 }
 
-function inferSoundDesignFromPrompt(prompt) {
+function inferSoundDesignFromPrompt(prompt, templateStyle) {
+  if (templateStyle === 'story-mode') {
+    return {
+      genre: 'cinematic',
+      moodDescription: 'Warm poignant piano & gentle orchestral strings supporting the narrative',
+      tempoBpm: 85,
+      scale: 'minor',
+      beatStyle: 'cinematic-pulse',
+    };
+  }
   if (/rap|trap|hiphop|808|drill|hype|beat|nasty\s*c/i.test(prompt)) {
     return {
       genre: 'trap',
@@ -224,16 +291,90 @@ function inferSoundDesignFromPrompt(prompt) {
   };
 }
 
-/**
- * Dynamic Fallback Plan using the new Motion Graphics Studio Engine (Vibrant + Crisp White + Transitions)
- */
-function createFallbackDirectorPlan(prompt, durationSeconds) {
+function createFallbackDirectorPlan(prompt, durationSeconds, templateStyle = 'motion-graphics', aspectRatio = '16:9') {
   const cleanPrompt = cleanScriptString(prompt);
   const quoteMatch = prompt.match(/["“']([^"”']{15,})["”']/);
-  const soundDesign = inferSoundDesignFromPrompt(prompt);
-  const matchedTrack = matchAudioTrack(prompt, soundDesign);
-  soundDesign.matchedTrack = matchedTrack;
+  const soundDesign = inferSoundDesignFromPrompt(prompt, templateStyle);
+  soundDesign.matchedTrack = matchAudioTrack(prompt, soundDesign);
 
+  if (templateStyle === 'story-mode') {
+    const shortTopic = cleanPrompt.split(/\s+/).slice(0, 6).join(' ') || 'A Quiet Promise';
+    const storyScript = quoteMatch
+      ? quoteMatch[1]
+      : `${cleanPrompt}. Through every season that followed, patience and kindness reshaped every room they entered.`;
+
+    return {
+      templateStyle: 'story-mode',
+      aspectRatio,
+      title: shortTopic,
+      characterBible: {
+        artStyle: 'Pixar and Disney 3D animated short film aesthetic, volumetric cinematic lighting, expressive faces, shallow depth of field',
+        characters: [
+          {
+            name: 'Lead Character',
+            role: 'Protagonist',
+            visualDescription: 'Expressive 3D animated character with warm eyes, wearing cozy textured everyday clothing fitting the story setting',
+          },
+        ],
+      },
+      visualStoryboard: `A 5-beat 3D animated short story exploring "${shortTopic}" from quiet morning opening, evolving through tender character encounters and emotional close-up, to a warm twilight resolution.`,
+      voiceoverScript: storyScript,
+      subtitles: storyScript,
+      suggestedVoice: 'Aoede',
+      suggestedTone: 'storytelling and narrative',
+      soundDesign,
+      globalStyle: { primaryColor: '#fde047', fontFamily: 'Inter, system-ui, sans-serif' },
+      colorPalette: ['#fde047', '#f59e0b', '#38bdf8'],
+      scenes: [
+        {
+          durationRatio: 1,
+          layout: 'story-frame',
+          narrationCue: 'Opening hook introducing the protagonist and world.',
+          sceneDescription: 'Wide establishing shot bathed in soft morning light as the story begins.',
+          imagePrompt: `Wide cinematic establishing shot illustrating: ${cleanPrompt}. Warm golden morning light streaming through window, Pixar 3D animated short film look`,
+          transition: { type: 'cross-dissolve', durationFrames: 14 },
+          canvas: { mode: 'story-cinema', background: '#050609', textColor: '#ffffff', accentColor: '#fde047', backdropArtwork: 'character-story' },
+          decorations: { cameraMotion: 'slow-zoom-in' },
+          elements: [],
+        },
+        {
+          durationRatio: 1,
+          layout: 'story-frame',
+          narrationCue: 'Developing moment showing daily life and subtle connection.',
+          sceneDescription: 'Medium shot with gentle lateral pan capturing character emotion.',
+          imagePrompt: `Medium emotional 3D animated scene continuing the story of: ${cleanPrompt}. Same protagonist in everyday setting, soft warm shadows`,
+          transition: { type: 'cross-dissolve', durationFrames: 14 },
+          canvas: { mode: 'story-cinema', background: '#0a0f1d', textColor: '#ffffff', accentColor: '#fde047', backdropArtwork: 'compass-journey' },
+          decorations: { cameraMotion: 'pan-right' },
+          elements: [],
+        },
+        {
+          durationRatio: 1,
+          layout: 'story-frame',
+          narrationCue: 'Quiet close-up reveal.',
+          sceneDescription: 'Intimate close-up portrait holding expressive eyes and warm rim light.',
+          imagePrompt: `Close-up emotional portrait of the protagonist from: ${cleanPrompt}, gentle smile, expressive eyes, warm rim lighting, Pixar 3D film still`,
+          transition: { type: 'zoom-through', durationFrames: 14 },
+          canvas: { mode: 'story-cinema', background: '#080b14', textColor: '#ffffff', accentColor: '#fde047', backdropArtwork: 'heart-community' },
+          decorations: { cameraMotion: 'slow-zoom-out' },
+          elements: [],
+        },
+        {
+          durationRatio: 1,
+          layout: 'story-frame',
+          narrationCue: 'Warm closing resolution under evening light.',
+          sceneDescription: 'Closing shot glowing gently in twilight warmth.',
+          imagePrompt: `Peaceful twilight closing shot for: ${cleanPrompt}. Warm glowing lamp light, comforting conclusion, Pixar 3D animated short film cinematography`,
+          transition: { type: 'fade-black', durationFrames: 16 },
+          canvas: { mode: 'story-cinema', background: '#050609', textColor: '#ffffff', accentColor: '#fde047', backdropArtwork: 'city-horizon' },
+          decorations: { cameraMotion: 'gentle-drift' },
+          elements: [],
+        },
+      ],
+    };
+  }
+
+  // MOTION GRAPHICS FALLBACK (Preserving our vibrant Motion Graphics template + AI image slots!)
   const isParis = /paris|france|seine|cafe|espresso|bistro/i.test(prompt);
   const isTech = /tech|ai|code|software|cyber|future/i.test(prompt);
   const isMusic = /nasty\s*c|rap|hiphop|durban|beat|808|drill/i.test(prompt);
@@ -245,9 +386,11 @@ function createFallbackDirectorPlan(prompt, durationSeconds) {
       : 'Paris is never just a destination. It is a morning espresso on a quiet corner, warm sunlight across old stone, and the art of turning every ordinary walk into something unforgettable.';
 
     return {
+      templateStyle: 'motion-graphics',
+      aspectRatio,
       title: 'Living in Paris',
       visualStoryboard:
-        'A bright editorial motion film opening on warm crimson-terracotta word cascades with floating Parisian medallions, snapping to crisp studio white split artwork of the Eiffel Tower & espresso cup, cutting via chevron iris into a sunset showcase of Paris moments.',
+        'High-contrast editorial motion graphics with AI illustrations: vibrant coral word cascades & floating Paris medallions, horizontal wipe to studio-white espresso showcase, editorial floating cards, and chevron reveal.',
       voiceoverScript: script,
       subtitles: script,
       suggestedVoice: 'Aoede',
@@ -259,20 +402,15 @@ function createFallbackDirectorPlan(prompt, durationSeconds) {
         {
           durationRatio: 1,
           layout: 'bubble-stage',
-          sceneDescription: 'Vibrant coral-crimson background with words popping in staircase rhythm beside floating Parisian icon bubbles.',
-          canvas: {
-            mode: 'vibrant',
-            background: 'linear-gradient(135deg, #f43f5e 0%, #be123c 100%)',
-            textColor: '#ffffff',
-            accentColor: '#fde047',
-          },
+          sceneDescription: 'Vibrant coral-crimson background with words popping in staircase rhythm beside floating Parisian portrait & icon medallions.',
+          canvas: { mode: 'vibrant', background: 'linear-gradient(135deg, #f43f5e 0%, #be123c 100%)', textColor: '#ffffff', accentColor: '#fde047' },
           decorations: { cameraMotion: 'push' },
           elements: [
             { type: 'word-cascade', content: 'What if every morning felt like art?', highlightWord: 'art?', staggerStyle: 'staircase' },
             {
               type: 'bubble-cluster',
               bubbles: [
-                { artwork: 'eiffel-paris', size: 'lg', x: 78, y: 34, bgColor: '#fef3c7' },
+                { artwork: 'eiffel-paris', imagePrompt: 'Stylish traveler smiling with golden hour Eiffel Tower behind, editorial portrait photo', size: 'lg', x: 78, y: 34, bgColor: '#fef3c7' },
                 { artwork: 'cafe-espresso', size: 'md', x: 68, y: 66, bgColor: '#ffffff' },
                 { artwork: 'compass-journey', size: 'sm', x: 86, y: 68, bgColor: '#fde047' },
               ],
@@ -282,7 +420,7 @@ function createFallbackDirectorPlan(prompt, durationSeconds) {
         {
           durationRatio: 1,
           layout: 'centered',
-          sceneDescription: 'Curtain wipe into crisp studio white split canvas pairing bold dark ink typography with an animated Parisian espresso illustration.',
+          sceneDescription: 'Curtain wipe into crisp studio white split canvas pairing bold typography with rich Parisian cafe photography/artwork.',
           transition: { type: 'curtain-wipe-left', color: '#f59e0b', durationFrames: 14 },
           canvas: { mode: 'light', background: '#ffffff', textColor: '#0f172a', accentColor: '#e11d48', secondaryColor: '#f59e0b' },
           decorations: { cameraMotion: 'pan-right' },
@@ -294,13 +432,14 @@ function createFallbackDirectorPlan(prompt, durationSeconds) {
               content: 'Coffee & Cobblestones',
               subcontent: 'Where ordinary routines turn into quiet rituals.',
               artwork: 'cafe-espresso',
+              imagePrompt: 'Warm Parisian bistro table with espresso cup and fresh golden croissant in morning sunlight, clean editorial photography',
             },
           ],
         },
         {
           durationRatio: 1,
           layout: 'card-wave',
-          sceneDescription: 'Vibrant terracotta-gold color block wipe revealing three floating framed Paris moment cards waving upward.',
+          sceneDescription: 'Editorial cream canvas with contrasting headline and three framed visual Paris showcase cards.',
           transition: { type: 'slide-push-up', color: '#be123c', durationFrames: 14 },
           canvas: { mode: 'editorial', background: '#faf6f0', textColor: '#1c1917', accentColor: '#e11d48', secondaryColor: '#d97706' },
           decorations: { cameraMotion: 'pull' },
@@ -319,7 +458,7 @@ function createFallbackDirectorPlan(prompt, durationSeconds) {
         {
           durationRatio: 1,
           layout: 'centered',
-          sceneDescription: 'Chevron open transition into blurred globe/sunset backdrop framing a clean, wide poetic closing statement.',
+          sceneDescription: 'Chevron open transition into atmospheric blurred Eiffel sunset closing statement.',
           transition: { type: 'chevron-open', color: '#e11d48', durationFrames: 14 },
           canvas: { mode: 'blur-backdrop', background: '#1c1917', textColor: '#ffffff', accentColor: '#fbbf24', backdropArtwork: 'eiffel-paris' },
           decorations: { cameraMotion: 'push' },
@@ -331,7 +470,6 @@ function createFallbackDirectorPlan(prompt, durationSeconds) {
     };
   }
 
-  // Generic dynamic multi-cut editorial storyboard tailored to ANY prompt
   const words = cleanPrompt.split(/\s+/).filter(Boolean);
   const shortTopic = words.slice(0, 5).join(' ') || 'Your Story';
   const script = quoteMatch ? quoteMatch[1] : cleanPrompt;
@@ -340,9 +478,11 @@ function createFallbackDirectorPlan(prompt, durationSeconds) {
   const accent = isTech ? '#2563eb' : isMusic ? '#7c3aed' : '#ef233c';
 
   return {
+    templateStyle: 'motion-graphics',
+    aspectRatio,
     title: shortTopic,
     visualStoryboard:
-      `Dynamic high-contrast visual cuts tailored to "${shortTopic}": staggered opening word cascade on vibrant color canvas, curtain wipe to crisp studio white split artwork, orbital spotlight focus, and chevron-reveal closing statement.`,
+      `Dynamic Motion Graphics sequence tailored to "${shortTopic}": staggered word cascade with floating character bubble, horizontal wipe to studio white split visual, orbital badge reveal, and chevron-open finale.`,
     voiceoverScript: script,
     subtitles: script,
     suggestedVoice: isMusic ? 'Charon' : 'Puck',
@@ -354,20 +494,15 @@ function createFallbackDirectorPlan(prompt, durationSeconds) {
       {
         durationRatio: 1,
         layout: 'bubble-stage',
-        sceneDescription: 'Bold vivid gradient canvas with word-by-word kinetic opening and floating icon bubbles.',
-        canvas: {
-          mode: 'vibrant',
-          background: `linear-gradient(135deg, ${accent} 0%, #0f172a 140%)`,
-          textColor: '#ffffff',
-          accentColor: '#fde047',
-        },
+        sceneDescription: 'Bold vivid gradient canvas with word-by-word kinetic opening and floating character/icon bubbles.',
+        canvas: { mode: 'vibrant', background: `linear-gradient(135deg, ${accent} 0%, #0f172a 140%)`, textColor: '#ffffff', accentColor: '#fde047' },
         decorations: { cameraMotion: 'push' },
         elements: [
           { type: 'word-cascade', content: shortTopic, staggerStyle: 'staircase' },
           {
             type: 'bubble-cluster',
             bubbles: [
-              { artwork: primaryArt, size: 'lg', x: 77, y: 36, bgColor: '#ffffff' },
+              { artwork: 'character-hero', imagePrompt: `Expressive stylized 3D portrait character representing: ${shortTopic}`, size: 'lg', x: 77, y: 36, bgColor: '#ffffff' },
               { artwork: secondArt, size: 'md', x: 67, y: 66, bgColor: '#fde047' },
             ],
           },
@@ -376,7 +511,7 @@ function createFallbackDirectorPlan(prompt, durationSeconds) {
       {
         durationRatio: 1,
         layout: 'centered',
-        sceneDescription: 'Horizontal color-block wipe revealing a crisp studio white split composition with animated vector illustration.',
+        sceneDescription: 'Horizontal color-block wipe revealing a crisp studio white split composition with editorial imagery.',
         transition: { type: 'curtain-wipe-left', color: accent, durationFrames: 14 },
         canvas: { mode: 'light', background: '#ffffff', textColor: '#0f172a', accentColor: accent, secondaryColor: '#f59e0b' },
         decorations: { cameraMotion: 'pan-right' },
@@ -388,30 +523,27 @@ function createFallbackDirectorPlan(prompt, durationSeconds) {
             content: shortTopic,
             subcontent: script.slice(0, 95) + (script.length > 95 ? '...' : ''),
             artwork: primaryArt,
+            imagePrompt: `Crisp modern studio editorial visual representing ${shortTopic}`,
           },
         ],
       },
       {
         durationRatio: 1,
         layout: 'orbital-stage',
-        sceneDescription: 'Circle iris reveal zooming into an animated orbital focus badge with curved text.',
+        sceneDescription: 'Circle iris reveal zooming into an animated orbital focus badge.',
         transition: { type: 'circle-iris', color: accent, durationFrames: 14 },
         canvas: { mode: 'editorial', background: '#f8fafc', textColor: '#0f172a', accentColor: accent },
         decorations: { cameraMotion: 'pull' },
-        elements: [
-          { type: 'orbital-badge', content: shortTopic.toUpperCase().slice(0, 22), artwork: 'checkmark-seal' },
-        ],
+        elements: [{ type: 'orbital-badge', content: shortTopic.toUpperCase().slice(0, 22), artwork: 'checkmark-seal' }],
       },
       {
         durationRatio: 1,
         layout: 'centered',
-        sceneDescription: 'Chevron open transition into blurred atmospheric backdrop closing with bold typographic contrast.',
+        sceneDescription: 'Chevron open transition into blurred atmospheric backdrop closing cleanly.',
         transition: { type: 'chevron-open', color: accent, durationFrames: 14 },
         canvas: { mode: 'blur-backdrop', background: '#0f172a', textColor: '#ffffff', accentColor: accent, backdropArtwork: secondArt },
         decorations: { cameraMotion: 'push' },
-        elements: [
-          { type: 'kinetic-contrast', content: shortTopic.toUpperCase(), kicker: 'Crafted from your vision', kickerPosition: 'bottom', kickerColor: '#fde047' },
-        ],
+        elements: [{ type: 'kinetic-contrast', content: shortTopic.toUpperCase(), kicker: 'Crafted from your vision', kickerPosition: 'bottom', kickerColor: '#fde047' }],
       },
     ],
   };

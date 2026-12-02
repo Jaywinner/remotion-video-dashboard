@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   AbsoluteFill,
+  Img,
   interpolate,
   spring,
   useCurrentFrame,
@@ -29,20 +30,24 @@ export type TransitionType =
   | 'slide-push-left'
   | 'slide-push-up'
   | 'zoom-through'
-  | 'cross-dissolve';
+  | 'cross-dissolve'
+  | 'fade-black';
 
-export type CanvasMode = 'light' | 'vibrant' | 'editorial' | 'blur-backdrop' | 'dark';
+export type CanvasMode = 'light' | 'vibrant' | 'editorial' | 'blur-backdrop' | 'dark' | 'story-cinema';
 
 export interface ShowcaseCard {
   title: string;
   caption?: string;
   artwork?: string;
+  imagePrompt?: string;
+  imageUrl?: string;
   accentColor?: string;
-  image?: string;
 }
 
 export interface BubbleItem {
   artwork?: string;
+  imagePrompt?: string;
+  imageUrl?: string;
   label?: string;
   size?: 'sm' | 'md' | 'lg';
   x?: number; // percentage 0-100
@@ -58,6 +63,7 @@ export interface VisualElement {
     | 'floating-cards'
     | 'bubble-cluster'
     | 'split-showcase'
+    | 'character-spotlight'
     | 'hero-statement'
     | 'svg-illustration'
     | 'kinetic-title'
@@ -78,6 +84,8 @@ export interface VisualElement {
   highlightWord?: string;
   staggerStyle?: 'staircase' | 'inline' | 'punch';
   artwork?: string;
+  imagePrompt?: string;
+  imageUrl?: string;
   align?: 'media-left' | 'media-right';
   cards?: ShowcaseCard[];
   bubbles?: BubbleItem[];
@@ -85,6 +93,7 @@ export interface VisualElement {
   bullets?: string[];
   metrics?: Array<{ label: string; value: string }>;
   quoteAuthor?: string;
+  characterName?: string;
   accentColor?: string;
   secondaryColor?: string;
   styleVariant?: 'soft-fade-word' | 'wide-cinematic' | 'editorial-serif';
@@ -100,6 +109,7 @@ export interface VisualElement {
 export interface FreeformScene {
   durationRatio?: number;
   layout?:
+    | 'story-frame'
     | 'free-stage'
     | 'centered'
     | 'split-left'
@@ -114,6 +124,9 @@ export interface FreeformScene {
     | 'metric-grid'
     | 'story-bullets';
   sceneDescription?: string;
+  narrationCue?: string;
+  imagePrompt?: string;
+  imageUrl?: string;
   hideCaptions?: boolean;
   transition?: {
     type?: TransitionType;
@@ -129,7 +142,6 @@ export interface FreeformScene {
     pattern?: 'none' | 'subtle-dots' | 'minimal-grid' | 'radial-glow';
     backdropArtwork?: string;
   };
-  // Legacy compatibility fields
   background?: {
     css?: string;
     particleType?: 'circles' | 'squares' | 'lines' | 'organic' | 'none';
@@ -138,7 +150,7 @@ export interface FreeformScene {
     glowColor?: string;
     gridOpacity?: number;
     showVisualizer?: boolean;
-    cameraMotion?: 'push' | 'pull' | 'pan-left' | 'pan-right' | 'drift' | 'static';
+    cameraMotion?: 'push' | 'pull' | 'pan-left' | 'pan-right' | 'drift' | 'static' | 'slow-zoom-in' | 'slow-zoom-out' | 'gentle-drift';
   };
   containerStyle?: React.CSSProperties;
   elements: VisualElement[];
@@ -146,6 +158,8 @@ export interface FreeformScene {
 
 export interface FreeformVideoProps {
   durationSeconds?: number;
+  aspectRatio?: '16:9' | '9:16';
+  templateStyle?: 'motion-graphics' | 'story-mode';
   audioFile?: string;
   audioVolume?: number;
   subtitles?: string;
@@ -160,6 +174,8 @@ export interface FreeformVideoProps {
 
 export const defaultFreeformProps: FreeformVideoProps = {
   durationSeconds: 15,
+  aspectRatio: '16:9',
+  templateStyle: 'motion-graphics',
   scenes: [
     {
       layout: 'bubble-stage',
@@ -179,7 +195,7 @@ export const defaultFreeformProps: FreeformVideoProps = {
         {
           type: 'bubble-cluster',
           bubbles: [
-            { artwork: 'spark', size: 'lg', x: 74, y: 34, bgColor: '#fde047' },
+            { artwork: 'character-hero', size: 'lg', x: 74, y: 34, bgColor: '#fde047' },
             { artwork: 'camera-lens', size: 'md', x: 64, y: 66, bgColor: '#ffffff' },
           ],
         },
@@ -191,7 +207,7 @@ export const defaultFreeformProps: FreeformVideoProps = {
 function isLightCanvas(scene: FreeformScene): boolean {
   const mode = scene.canvas?.mode;
   if (mode === 'light' || mode === 'editorial') return true;
-  if (mode === 'vibrant' || mode === 'dark' || mode === 'blur-backdrop') return false;
+  if (mode === 'vibrant' || mode === 'dark' || mode === 'blur-backdrop' || mode === 'story-cinema') return false;
   const bg = (scene.canvas?.background || scene.background?.css || '').toLowerCase();
   return bg.includes('#fff') || bg.includes('#faf') || bg.includes('#fef') || bg.includes('255, 255, 255');
 }
@@ -223,6 +239,7 @@ const WordCascadeDisplay: React.FC<{
   fps: number;
   textColor: string;
   accentColor: string;
+  isPortrait: boolean;
   style?: React.CSSProperties;
 }> = ({
   words,
@@ -232,18 +249,22 @@ const WordCascadeDisplay: React.FC<{
   fps,
   textColor,
   accentColor,
+  isPortrait,
   style,
 }) => {
   const stepFrames = 5;
+  const baseFont = isPortrait ? 66 : 82;
+  const hiFont = isPortrait ? 78 : 96;
+
   return (
     <div
       style={{
         display: 'flex',
         flexWrap: 'wrap',
         alignItems: 'baseline',
-        justifyContent: staggerStyle === 'punch' ? 'center' : 'flex-start',
-        gap: '14px 26px',
-        maxWidth: 1180,
+        justifyContent: staggerStyle === 'punch' || isPortrait ? 'center' : 'flex-start',
+        gap: isPortrait ? '10px 18px' : '14px 26px',
+        maxWidth: isPortrait ? 900 : 1180,
         ...style,
       }}
     >
@@ -257,14 +278,14 @@ const WordCascadeDisplay: React.FC<{
           (word.toLowerCase() === highlightWord.toLowerCase() ||
             cleanWord === highlightWord.replace(/[.,!?]/g, '').toLowerCase());
         const isLatest = frame >= idx * stepFrames && frame < (idx + 1) * stepFrames + 4;
-        const staircaseOffset = staggerStyle === 'staircase' ? (idx % 3) * 14 : 0;
+        const staircaseOffset = staggerStyle === 'staircase' ? (idx % 3) * (isPortrait ? 8 : 14) : 0;
 
         return (
           <span
             key={idx}
             style={{
               display: 'inline-block',
-              fontSize: isHighlight ? 96 : 82,
+              fontSize: isHighlight ? hiFont : baseFont,
               fontWeight: isHighlight || isLatest ? 900 : 700,
               letterSpacing: '-0.03em',
               lineHeight: 1.08,
@@ -284,7 +305,7 @@ const WordCascadeDisplay: React.FC<{
 };
 
 /**
- * 2. Dramatic High-Contrast Typography Pair (e.g. "A BUSINESS / That Creates Jobs")
+ * 2. Dramatic High-Contrast Typography Pair
  */
 const KineticContrastDisplay: React.FC<{
   content?: string;
@@ -293,6 +314,7 @@ const KineticContrastDisplay: React.FC<{
   kickerColor?: string;
   textColor: string;
   accentColor: string;
+  isPortrait: boolean;
   frame: number;
   fps: number;
   style?: React.CSSProperties;
@@ -303,19 +325,19 @@ const KineticContrastDisplay: React.FC<{
   kickerColor,
   textColor,
   accentColor,
+  isPortrait,
   frame,
   fps,
   style,
 }) => {
   const mainSpring = spring({ frame, fps, config: { damping: 14, stiffness: 140 } });
   const kickerSpring = spring({ frame: Math.max(0, frame - 7), fps, config: { damping: 16, stiffness: 130 } });
-
   const resolvedKickerColor = kickerColor || (textColor === '#ffffff' ? '#0f172a' : accentColor);
 
   const kickerEl = kicker ? (
     <div
       style={{
-        fontSize: 48,
+        fontSize: isPortrait ? 38 : 48,
         fontWeight: 700,
         letterSpacing: '-0.02em',
         color: resolvedKickerColor,
@@ -335,14 +357,14 @@ const KineticContrastDisplay: React.FC<{
         alignItems: 'center',
         textAlign: 'center',
         gap: 10,
-        maxWidth: 1450,
+        maxWidth: isPortrait ? 940 : 1450,
         ...style,
       }}
     >
       {kickerPosition === 'top' && kickerEl}
       <div
         style={{
-          fontSize: 122,
+          fontSize: isPortrait ? 88 : 118,
           fontWeight: 900,
           lineHeight: 0.98,
           letterSpacing: '-0.035em',
@@ -389,7 +411,6 @@ const OrbitalBadgeDisplay: React.FC<{
         opacity: pop,
       }}
     >
-      {/* Animated Outer Thin Orbital Arc + Curved Label */}
       <svg
         width="560"
         height="560"
@@ -426,7 +447,6 @@ const OrbitalBadgeDisplay: React.FC<{
         )}
       </svg>
 
-      {/* Sculpted Inner Artwork Circle */}
       <div style={{ width: 320, height: 320, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
         <MotionArtwork
           kind={artwork}
@@ -442,7 +462,7 @@ const OrbitalBadgeDisplay: React.FC<{
 };
 
 /**
- * 4. Floating Framed Visual Showcase Cards (arc or staggered row)
+ * 4. Floating Framed Visual Showcase Cards (Supports AI imageUrl + fallback MotionArtwork)
  */
 const FloatingCardsDisplay: React.FC<{
   cards: ShowcaseCard[];
@@ -450,25 +470,27 @@ const FloatingCardsDisplay: React.FC<{
   secondaryColor: string;
   textColor: string;
   isLight: boolean;
+  isPortrait: boolean;
   frame: number;
   fps: number;
-}> = ({ cards = [], accentColor, secondaryColor, textColor, isLight, frame, fps }) => {
+}> = ({ cards = [], accentColor, secondaryColor, isLight, isPortrait, frame, fps }) => {
   return (
     <div
       style={{
         display: 'flex',
-        alignItems: 'flex-end',
+        flexDirection: isPortrait ? 'column' : 'row',
+        alignItems: isPortrait ? 'center' : 'flex-end',
         justifyContent: 'center',
-        gap: 28,
+        gap: isPortrait ? 20 : 28,
         width: '100%',
-        maxWidth: 1620,
-        marginTop: 18,
+        maxWidth: isPortrait ? 860 : 1620,
+        marginTop: 12,
       }}
     >
       {cards.map((card, idx) => {
         const localF = Math.max(0, frame - idx * 4);
         const s = spring({ frame: localF, fps, config: { damping: 14, stiffness: 130 } });
-        const waveOffset = Math.abs(idx - (cards.length - 1) / 2) * 14 - 16;
+        const waveOffset = isPortrait ? 0 : Math.abs(idx - (cards.length - 1) / 2) * 14 - 16;
         const floatBob = Math.sin(frame / 18 + idx * 1.4) * 5;
         const borderCol = card.accentColor || accentColor;
 
@@ -476,42 +498,59 @@ const FloatingCardsDisplay: React.FC<{
           <div
             key={idx}
             style={{
-              flex: '1 1 260px',
-              maxWidth: 360,
-              minHeight: 245,
+              flex: isPortrait ? '0 0 auto' : '1 1 260px',
+              width: isPortrait ? '100%' : undefined,
+              maxWidth: isPortrait ? 720 : 360,
+              minHeight: isPortrait ? 190 : 255,
               borderRadius: 24,
               background: isLight ? '#ffffff' : 'rgba(15, 23, 42, 0.92)',
               border: `4px solid ${borderCol}`,
               boxShadow: `0 22px 48px rgba(0,0,0,${isLight ? 0.14 : 0.45})`,
-              padding: '20px 22px',
+              padding: card.imageUrl ? '14px' : '20px 22px',
               display: 'flex',
-              flexDirection: 'column',
+              flexDirection: isPortrait && card.imageUrl ? 'row' : 'column',
               alignItems: 'center',
               justifyContent: 'space-between',
-              textAlign: 'center',
+              gap: 14,
+              textAlign: isPortrait && card.imageUrl ? 'left' : 'center',
               opacity: s,
               transform: `translateY(${(1 - s) * 90 + waveOffset + floatBob}px) scale(${0.9 + s * 0.1})`,
+              overflow: 'hidden',
             }}
           >
-            <div style={{ width: 150, height: 150, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <MotionArtwork
-                kind={card.artwork || 'abstract-waves'}
-                frame={frame + idx * 10}
-                fps={fps}
-                accentColor={borderCol}
-                secondaryColor={secondaryColor}
-                inkColor={isLight ? '#0f172a' : '#f8fafc'}
-                size={145}
+            {card.imageUrl ? (
+              <Img
+                src={card.imageUrl}
+                style={{
+                  width: isPortrait ? 160 : '100%',
+                  height: isPortrait ? 150 : 175,
+                  borderRadius: 16,
+                  objectFit: 'cover',
+                  flexShrink: 0,
+                }}
               />
-            </div>
-            <div>
+            ) : (
+              <div style={{ width: 140, height: 140, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <MotionArtwork
+                  kind={card.artwork || 'abstract-waves'}
+                  frame={frame + idx * 10}
+                  fps={fps}
+                  accentColor={borderCol}
+                  secondaryColor={secondaryColor}
+                  inkColor={isLight ? '#0f172a' : '#f8fafc'}
+                  size={135}
+                />
+              </div>
+            )}
+
+            <div style={{ padding: card.imageUrl ? '4px 8px 8px 8px' : 0 }}>
               <div
                 style={{
-                  fontSize: 26,
+                  fontSize: 24,
                   fontWeight: 800,
                   color: isLight ? '#0f172a' : '#ffffff',
                   lineHeight: 1.2,
-                  marginBottom: 6,
+                  marginBottom: 4,
                 }}
               >
                 {card.title}
@@ -519,10 +558,10 @@ const FloatingCardsDisplay: React.FC<{
               {card.caption && (
                 <div
                   style={{
-                    fontSize: 18,
+                    fontSize: 17,
                     fontWeight: 500,
                     color: isLight ? '#475569' : '#cbd5e1',
-                    lineHeight: 1.35,
+                    lineHeight: 1.32,
                   }}
                 >
                   {card.caption}
@@ -537,16 +576,16 @@ const FloatingCardsDisplay: React.FC<{
 };
 
 /**
- * 5. Playful Depth-Staggered Circular Bubble Constellation
+ * 5. Playful Depth-Staggered Circular Bubble Constellation (Supports AI imageUrl portraits & characters!)
  */
 const BubbleClusterDisplay: React.FC<{
   bubbles: BubbleItem[];
   accentColor: string;
-  inkColor: string;
+  isPortrait: boolean;
   frame: number;
   fps: number;
-}> = ({ bubbles = [], accentColor, inkColor, frame, fps }) => {
-  const sizeMap = { lg: 220, md: 120, sm: 72 };
+}> = ({ bubbles = [], accentColor, isPortrait, frame, fps }) => {
+  const sizeMap = isPortrait ? { lg: 190, md: 115, sm: 76 } : { lg: 220, md: 120, sm: 72 };
   return (
     <AbsoluteFill style={{ pointerEvents: 'none' }}>
       {bubbles.map((b, idx) => {
@@ -556,18 +595,22 @@ const BubbleClusterDisplay: React.FC<{
         const bobX = Math.cos(frame / 24 + idx * 2) * 10;
         const bobY = Math.sin(frame / 20 + idx * 1.5) * 12;
 
+        // Adjust coordinates gracefully for portrait mode so bubbles sit below/above centered text
+        const posX = b.x ?? (isPortrait ? 50 + (idx % 2 === 0 ? -22 : 22) : 74);
+        const posY = b.y ?? (isPortrait ? 65 + idx * 10 : 36);
+
         return (
           <div
             key={idx}
             style={{
               position: 'absolute',
-              left: `${b.x ?? 72}%`,
-              top: `${b.y ?? 35}%`,
+              left: `${posX}%`,
+              top: `${posY}%`,
               width: px,
               height: px,
               borderRadius: '50%',
               backgroundColor: b.bgColor || accentColor,
-              border: '6px solid rgba(255,255,255,0.9)',
+              border: '6px solid rgba(255,255,255,0.94)',
               boxShadow: '0 20px 50px rgba(0,0,0,0.24)',
               display: 'flex',
               alignItems: 'center',
@@ -577,14 +620,18 @@ const BubbleClusterDisplay: React.FC<{
               overflow: 'hidden',
             }}
           >
-            <MotionArtwork
-              kind={b.artwork || 'spark'}
-              frame={frame}
-              fps={fps}
-              accentColor={accentColor}
-              inkColor="#0f172a"
-              size={px * 0.72}
-            />
+            {b.imageUrl ? (
+              <Img src={b.imageUrl} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+            ) : (
+              <MotionArtwork
+                kind={b.artwork || 'character-hero'}
+                frame={frame}
+                fps={fps}
+                accentColor={accentColor}
+                inkColor="#0f172a"
+                size={px * 0.74}
+              />
+            )}
           </div>
         );
       })}
@@ -593,17 +640,19 @@ const BubbleClusterDisplay: React.FC<{
 };
 
 /**
- * 6. Asymmetric Split Composition (Bold Typography + Rich Artwork)
+ * 6. Asymmetric Split Composition (Supports Real AI Images / Characters OR Vector Illustrations!)
  */
 const SplitShowcaseDisplay: React.FC<{
   kicker?: string;
   content?: string;
   subcontent?: string;
   artwork?: string;
+  imageUrl?: string;
   align?: 'media-left' | 'media-right';
   textColor: string;
   accentColor: string;
   secondaryColor: string;
+  isPortrait: boolean;
   frame: number;
   fps: number;
 }> = ({
@@ -611,43 +660,40 @@ const SplitShowcaseDisplay: React.FC<{
   content,
   subcontent,
   artwork = 'abstract-waves',
+  imageUrl,
   align = 'media-right',
   textColor,
   accentColor,
   secondaryColor,
+  isPortrait,
   frame,
   fps,
 }) => {
   const textSpring = spring({ frame, fps, config: { damping: 15, stiffness: 130 } });
   const artSpring = spring({ frame: Math.max(0, frame - 4), fps, config: { damping: 14, stiffness: 120 } });
+  const floatY = Math.sin(frame / 22) * 8;
 
   const textBlock = (
     <div
       style={{
-        flex: '1 1 54%',
-        textAlign: 'left',
+        flex: isPortrait ? '0 0 auto' : '1 1 54%',
+        textAlign: isPortrait ? 'center' : 'left',
         display: 'flex',
         flexDirection: 'column',
+        alignItems: isPortrait ? 'center' : 'flex-start',
         gap: 16,
         opacity: textSpring,
-        transform: `translateX(${(1 - textSpring) * (align === 'media-right' ? -40 : 40)}px)`,
+        transform: `translateX(${(1 - textSpring) * (isPortrait ? 0 : align === 'media-right' ? -40 : 40)}px)`,
       }}
     >
       {kicker && (
-        <div
-          style={{
-            fontSize: 32,
-            fontWeight: 700,
-            color: accentColor,
-            letterSpacing: '0.02em',
-          }}
-        >
+        <div style={{ fontSize: isPortrait ? 28 : 32, fontWeight: 700, color: accentColor, letterSpacing: '0.02em' }}>
           {kicker}
         </div>
       )}
       <div
         style={{
-          fontSize: 82,
+          fontSize: isPortrait ? 64 : 82,
           fontWeight: 900,
           lineHeight: 1.05,
           letterSpacing: '-0.03em',
@@ -659,12 +705,12 @@ const SplitShowcaseDisplay: React.FC<{
       {subcontent && (
         <div
           style={{
-            fontSize: 30,
+            fontSize: isPortrait ? 26 : 30,
             fontWeight: 500,
             lineHeight: 1.38,
             color: textColor,
             opacity: 0.78,
-            maxWidth: 680,
+            maxWidth: isPortrait ? 820 : 680,
           }}
         >
           {subcontent}
@@ -676,23 +722,38 @@ const SplitShowcaseDisplay: React.FC<{
   const artBlock = (
     <div
       style={{
-        flex: '1 1 42%',
+        flex: isPortrait ? '0 0 auto' : '1 1 42%',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
         opacity: artSpring,
-        transform: `translateY(${(1 - artSpring) * 45}px) scale(${0.9 + artSpring * 0.1})`,
+        transform: `translateY(${(1 - artSpring) * 45 + floatY}px) scale(${0.92 + artSpring * 0.08})`,
       }}
     >
-      <MotionArtwork
-        kind={artwork}
-        frame={frame}
-        fps={fps}
-        accentColor={accentColor}
-        secondaryColor={secondaryColor}
-        inkColor={textColor}
-        size={480}
-      />
+      {imageUrl ? (
+        <div
+          style={{
+            width: isPortrait ? 560 : 540,
+            height: isPortrait ? 520 : 480,
+            borderRadius: 32,
+            overflow: 'hidden',
+            boxShadow: '0 28px 65px rgba(0,0,0,0.22)',
+            border: `4px solid ${accentColor}44`,
+          }}
+        >
+          <Img src={imageUrl} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+        </div>
+      ) : (
+        <MotionArtwork
+          kind={artwork}
+          frame={frame}
+          fps={fps}
+          accentColor={accentColor}
+          secondaryColor={secondaryColor}
+          inkColor={textColor}
+          size={isPortrait ? 400 : 480}
+        />
+      )}
     </div>
   );
 
@@ -700,12 +761,12 @@ const SplitShowcaseDisplay: React.FC<{
     <div
       style={{
         display: 'flex',
-        flexDirection: align === 'media-left' ? 'row-reverse' : 'row',
+        flexDirection: isPortrait ? 'column' : align === 'media-left' ? 'row-reverse' : 'row',
         alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: 56,
+        justifyContent: isPortrait ? 'center' : 'space-between',
+        gap: isPortrait ? 44 : 56,
         width: '100%',
-        maxWidth: 1600,
+        maxWidth: isPortrait ? 920 : 1600,
       }}
     >
       {textBlock}
@@ -715,7 +776,68 @@ const SplitShowcaseDisplay: React.FC<{
 };
 
 /**
- * 7. Audio Equalizer (Strict Opt-In Only for Music Prompts)
+ * 7. Character Spotlight (Motion Graphics character showcase card/cutout)
+ */
+const CharacterSpotlightDisplay: React.FC<{
+  imageUrl?: string;
+  artwork?: string;
+  characterName?: string;
+  content?: string;
+  accentColor: string;
+  textColor: string;
+  frame: number;
+  fps: number;
+}> = ({ imageUrl, artwork = 'character-hero', characterName, content, accentColor, textColor, frame, fps }) => {
+  const s = spring({ frame, fps, config: { damping: 13, stiffness: 130 } });
+  const floatY = Math.sin(frame / 20) * 10;
+
+  return (
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        gap: 20,
+        opacity: s,
+        transform: `translateY(${(1 - s) * 50 + floatY}px) scale(${0.88 + s * 0.12})`,
+      }}
+    >
+      <div
+        style={{
+          width: 400,
+          height: 400,
+          borderRadius: '50%',
+          border: `6px solid ${accentColor}`,
+          boxShadow: `0 25px 65px ${accentColor}44`,
+          overflow: 'hidden',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          background: 'rgba(255,255,255,0.08)',
+        }}
+      >
+        {imageUrl ? (
+          <Img src={imageUrl} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+        ) : (
+          <MotionArtwork kind={artwork} frame={frame} fps={fps} accentColor={accentColor} inkColor={textColor} size={360} />
+        )}
+      </div>
+      {characterName && (
+        <div style={{ fontSize: 38, fontWeight: 900, color: accentColor, letterSpacing: '0.04em', textTransform: 'uppercase' }}>
+          {characterName}
+        </div>
+      )}
+      {content && (
+        <div style={{ fontSize: 34, fontWeight: 700, color: textColor, maxWidth: 900, textAlign: 'center', lineHeight: 1.25 }}>
+          {content}
+        </div>
+      )}
+    </div>
+  );
+};
+
+/**
+ * Audio Equalizer (Strict Opt-In Only for Music Prompts)
  */
 const AudioVisualizerBarChart: React.FC<{
   frame: number;
@@ -731,52 +853,32 @@ const AudioVisualizerBarChart: React.FC<{
   });
 
   return (
-    <div
-      style={{
-        display: 'flex',
-        alignItems: 'flex-end',
-        justifyContent: 'center',
-        gap: 8,
-        height: 110,
-        padding: '12px 24px',
-        ...style,
-      }}
-    >
+    <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'center', gap: 8, height: 110, padding: '12px 24px', ...style }}>
       {bars.map((h, i) => (
-        <div
-          key={i}
-          style={{
-            width: 8,
-            height: `${h}%`,
-            borderRadius: '4px 4px 1px 1px',
-            background: `linear-gradient(to top, ${accentColor} 0%, #ffffff 100%)`,
-          }}
-        />
+        <div key={i} style={{ width: 8, height: `${h}%`, borderRadius: '4px 4px 1px 1px', background: `linear-gradient(to top, ${accentColor} 0%, #ffffff 100%)` }} />
       ))}
     </div>
   );
 };
 
-/**
- * Adaptive Quote Card respecting light & dark canvases
- */
 const QuoteCardDisplay: React.FC<{
   quote?: string;
   author?: string;
   accentColor: string;
   isLight: boolean;
+  isPortrait: boolean;
   style?: React.CSSProperties;
-}> = ({ quote = '', author = '', accentColor, isLight, style }) => {
+}> = ({ quote = '', author = '', accentColor, isLight, isPortrait, style }) => {
   return (
     <div
       style={{
-        maxWidth: 1220,
-        width: '86%',
+        maxWidth: isPortrait ? 900 : 1220,
+        width: '88%',
         background: isLight ? 'rgba(255, 255, 255, 0.92)' : 'rgba(15, 23, 42, 0.72)',
         backdropFilter: 'blur(20px)',
         borderRadius: 28,
         borderLeft: `8px solid ${accentColor}`,
-        padding: '48px 56px',
+        padding: isPortrait ? '36px 38px' : '48px 56px',
         boxShadow: isLight ? '0 24px 60px rgba(15, 23, 42, 0.12)' : '0 24px 60px rgba(0,0,0,0.55)',
         textAlign: 'left',
         display: 'flex',
@@ -785,21 +887,11 @@ const QuoteCardDisplay: React.FC<{
         ...style,
       }}
     >
-      <p
-        style={{
-          margin: 0,
-          fontSize: 42,
-          fontWeight: 700,
-          fontStyle: 'italic',
-          color: isLight ? '#0f172a' : '#f8fafc',
-          lineHeight: 1.32,
-          letterSpacing: '-0.015em',
-        }}
-      >
+      <p style={{ margin: 0, fontSize: isPortrait ? 34 : 42, fontWeight: 700, fontStyle: 'italic', color: isLight ? '#0f172a' : '#f8fafc', lineHeight: 1.32 }}>
         “{quote}”
       </p>
       {author && (
-        <div style={{ fontSize: 22, fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', color: accentColor }}>
+        <div style={{ fontSize: 20, fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', color: accentColor }}>
           — {author}
         </div>
       )}
@@ -807,9 +899,6 @@ const QuoteCardDisplay: React.FC<{
   );
 };
 
-/**
- * Adaptive Metric Grid respecting light & dark canvases
- */
 const MetricGridDisplay: React.FC<{
   metrics?: Array<{ label: string; value: string }>;
   accentColor: string;
@@ -819,25 +908,22 @@ const MetricGridDisplay: React.FC<{
 }> = ({ metrics = [], accentColor, isLight, textColor, style }) => {
   if (!metrics || metrics.length === 0) return null;
   return (
-    <div style={{ display: 'flex', gap: 28, justifyContent: 'center', flexWrap: 'wrap', maxWidth: 1380, ...style }}>
+    <div style={{ display: 'flex', gap: 24, justifyContent: 'center', flexWrap: 'wrap', maxWidth: 1380, ...style }}>
       {metrics.map((m, idx) => (
         <div
           key={idx}
           style={{
-            flex: '1 1 280px',
+            flex: '1 1 260px',
             maxWidth: 400,
             background: isLight ? '#f8fafc' : 'rgba(255, 255, 255, 0.08)',
             border: `2px solid ${isLight ? 'rgba(15,23,42,0.08)' : 'rgba(255,255,255,0.16)'}`,
             borderTop: `6px solid ${accentColor}`,
             borderRadius: 20,
-            padding: '34px 28px',
+            padding: '32px 24px',
             textAlign: 'center',
-            boxShadow: isLight ? '0 14px 36px rgba(15,23,42,0.07)' : 'none',
           }}
         >
-          <div style={{ fontSize: 68, fontWeight: 900, lineHeight: 1.05, color: accentColor, marginBottom: 10 }}>
-            {m.value}
-          </div>
+          <div style={{ fontSize: 64, fontWeight: 900, lineHeight: 1.05, color: accentColor, marginBottom: 10 }}>{m.value}</div>
           <div style={{ fontSize: 20, fontWeight: 700, color: textColor, opacity: 0.85, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
             {m.label}
           </div>
@@ -851,6 +937,7 @@ function renderElement(
   el: VisualElement,
   sceneLocalFrame: number,
   fps: number,
+  isPortrait: boolean,
   colors: { light: boolean; textColor: string; accentColor: string; secondaryColor: string }
 ) {
   const anim = el.animation || { type: 'slide-up', delayFrames: 0 };
@@ -888,10 +975,7 @@ function renderElement(
 
   switch (el.type) {
     case 'word-cascade': {
-      const wordList =
-        el.words && el.words.length > 0
-          ? el.words
-          : (el.content || '').split(/\s+/).filter(Boolean);
+      const wordList = el.words && el.words.length > 0 ? el.words : (el.content || '').split(/\s+/).filter(Boolean);
       return (
         <WordCascadeDisplay
           words={wordList}
@@ -901,6 +985,7 @@ function renderElement(
           fps={fps}
           textColor={colors.textColor}
           accentColor={elementAccent}
+          isPortrait={isPortrait}
           style={el.style}
         />
       );
@@ -915,6 +1000,7 @@ function renderElement(
           kickerColor={el.kickerColor}
           textColor={colors.textColor}
           accentColor={elementAccent}
+          isPortrait={isPortrait}
           frame={localFrame}
           fps={fps}
           style={el.style}
@@ -941,6 +1027,7 @@ function renderElement(
           secondaryColor={colors.secondaryColor}
           textColor={colors.textColor}
           isLight={colors.light}
+          isPortrait={isPortrait}
           frame={localFrame}
           fps={fps}
         />
@@ -951,7 +1038,7 @@ function renderElement(
         <BubbleClusterDisplay
           bubbles={el.bubbles || []}
           accentColor={elementAccent}
-          inkColor={colors.textColor}
+          isPortrait={isPortrait}
           frame={localFrame}
           fps={fps}
         />
@@ -964,10 +1051,26 @@ function renderElement(
           content={el.content}
           subcontent={el.subcontent}
           artwork={el.artwork}
+          imageUrl={el.imageUrl}
           align={el.align}
           textColor={colors.textColor}
           accentColor={elementAccent}
           secondaryColor={colors.secondaryColor}
+          isPortrait={isPortrait}
+          frame={localFrame}
+          fps={fps}
+        />
+      );
+
+    case 'character-spotlight':
+      return (
+        <CharacterSpotlightDisplay
+          imageUrl={el.imageUrl}
+          artwork={el.artwork}
+          characterName={el.characterName}
+          content={el.content}
+          accentColor={elementAccent}
+          textColor={colors.textColor}
           frame={localFrame}
           fps={fps}
         />
@@ -976,25 +1079,29 @@ function renderElement(
     case 'svg-illustration':
       return (
         <div style={combinedStyle}>
-          <MotionArtwork
-            kind={el.artwork || 'abstract-waves'}
-            frame={localFrame}
-            fps={fps}
-            accentColor={elementAccent}
-            secondaryColor={colors.secondaryColor}
-            inkColor={colors.textColor}
-            size={420}
-          />
+          {el.imageUrl ? (
+            <Img src={el.imageUrl} style={{ width: 420, height: 420, borderRadius: 28, objectFit: 'cover' }} />
+          ) : (
+            <MotionArtwork
+              kind={el.artwork || 'abstract-waves'}
+              frame={localFrame}
+              fps={fps}
+              accentColor={elementAccent}
+              secondaryColor={colors.secondaryColor}
+              inkColor={colors.textColor}
+              size={420}
+            />
+          )}
         </div>
       );
 
     case 'hero-statement': {
       const isSoftWord = el.styleVariant === 'soft-fade-word';
       return (
-        <div style={{ maxWidth: 1450, textAlign: 'center', ...combinedStyle }}>
+        <div style={{ maxWidth: isPortrait ? 900 : 1450, textAlign: 'center', ...combinedStyle }}>
           <div
             style={{
-              fontSize: isSoftWord ? 136 : 78,
+              fontSize: isSoftWord ? (isPortrait ? 102 : 136) : isPortrait ? 58 : 78,
               fontWeight: 900,
               lineHeight: 1.08,
               letterSpacing: '-0.03em',
@@ -1013,7 +1120,7 @@ function renderElement(
             {el.content}
           </div>
           {el.subcontent && (
-            <div style={{ fontSize: 32, fontWeight: 500, color: colors.textColor, opacity: 0.82, marginTop: 18 }}>
+            <div style={{ fontSize: isPortrait ? 26 : 32, fontWeight: 500, color: colors.textColor, opacity: 0.82, marginTop: 18 }}>
               {el.subcontent}
             </div>
           )}
@@ -1023,31 +1130,13 @@ function renderElement(
 
     case 'kinetic-title':
       return (
-        <div style={{ maxWidth: 1400, textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', ...combinedStyle }}>
-          <h1
-            style={{
-              margin: 0,
-              fontSize: 88,
-              fontWeight: 900,
-              lineHeight: 1.06,
-              letterSpacing: '-0.03em',
-              color: colors.textColor,
-            }}
-          >
+        <div style={{ maxWidth: isPortrait ? 900 : 1400, textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', ...combinedStyle }}>
+          <h1 style={{ margin: 0, fontSize: isPortrait ? 66 : 88, fontWeight: 900, lineHeight: 1.06, letterSpacing: '-0.03em', color: colors.textColor }}>
             {el.content}
           </h1>
-          <div
-            style={{
-              width: 120,
-              height: 6,
-              borderRadius: 999,
-              backgroundColor: elementAccent,
-              marginTop: 22,
-              marginBottom: 18,
-            }}
-          />
+          <div style={{ width: 120, height: 6, borderRadius: 999, backgroundColor: elementAccent, marginTop: 22, marginBottom: 18 }} />
           {el.subcontent && (
-            <p style={{ margin: 0, fontSize: 32, fontWeight: 500, color: colors.textColor, opacity: 0.8, maxWidth: 1060, lineHeight: 1.35 }}>
+            <p style={{ margin: 0, fontSize: isPortrait ? 26 : 32, fontWeight: 500, color: colors.textColor, opacity: 0.8, maxWidth: 1060, lineHeight: 1.35 }}>
               {el.subcontent}
             </p>
           )}
@@ -1064,6 +1153,7 @@ function renderElement(
           author={el.quoteAuthor || el.subcontent}
           accentColor={elementAccent}
           isLight={colors.light}
+          isPortrait={isPortrait}
           style={combinedStyle}
         />
       );
@@ -1080,7 +1170,6 @@ function renderElement(
       );
 
     case 'story-bullets': {
-      // Support BOTH el.items and el.bullets!
       const bulletList = el.items || el.bullets || [];
       return (
         <div style={{ ...combinedStyle, display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 1050, width: '90%' }}>
@@ -1091,7 +1180,7 @@ function renderElement(
                 display: 'flex',
                 alignItems: 'center',
                 gap: 18,
-                fontSize: 28,
+                fontSize: isPortrait ? 24 : 28,
                 fontWeight: 700,
                 color: colors.textColor,
                 background: colors.light ? 'rgba(15,23,42,0.04)' : 'rgba(255,255,255,0.07)',
@@ -1114,44 +1203,107 @@ function renderElement(
     case 'metric':
       return (
         <div style={combinedStyle}>
-          <div style={{ fontSize: 130, fontWeight: 900, lineHeight: 1, color: elementAccent }}>{el.content}</div>
+          <div style={{ fontSize: 120, fontWeight: 900, lineHeight: 1, color: elementAccent }}>{el.content}</div>
           {el.subcontent && <div style={{ fontSize: 32, fontWeight: 700, marginTop: 12, color: colors.textColor }}>{el.subcontent}</div>}
         </div>
       );
 
     case 'text':
     default:
-      return <div style={{ fontSize: 48, fontWeight: 700, color: colors.textColor, ...combinedStyle }}>{el.content}</div>;
+      return <div style={{ fontSize: 44, fontWeight: 700, color: colors.textColor, ...combinedStyle }}>{el.content}</div>;
   }
 }
 
 /**
- * Single Scene Layer Renderer (used for both active incoming & frozen outgoing during transitions)
+ * Single Scene Layer Renderer: Handles both Motion Graphics compositions AND Full-Bleed Story Mode animated frames!
  */
 const SceneLayer: React.FC<{
   scene: FreeformScene;
   localFrame: number;
   sceneDuration: number;
   fps: number;
+  isPortrait: boolean;
+  templateStyle: 'motion-graphics' | 'story-mode';
   fallbackAccent: string;
   fontFamily?: string;
-}> = ({ scene, localFrame, sceneDuration, fps, fallbackAccent, fontFamily }) => {
+}> = ({ scene, localFrame, sceneDuration, fps, isPortrait, templateStyle, fallbackAccent, fontFamily }) => {
   const colors = getSceneColors(scene, fallbackAccent);
   const pattern = scene.canvas?.pattern || 'none';
-  const cameraType = scene.decorations?.cameraMotion || 'push';
-
-  // Expressive camera motion
+  const cameraType = scene.decorations?.cameraMotion || (templateStyle === 'story-mode' ? 'slow-zoom-in' : 'push');
   const progress = Math.min(1, Math.max(0, localFrame / Math.max(1, sceneDuration)));
-  let cameraTransform = 'scale(1)';
-  if (cameraType === 'push') cameraTransform = `scale(${1 + progress * 0.05})`;
-  else if (cameraType === 'pull') cameraTransform = `scale(${1.06 - progress * 0.06})`;
-  else if (cameraType === 'pan-left') cameraTransform = `scale(1.04) translateX(${14 - progress * 28}px)`;
-  else if (cameraType === 'pan-right') cameraTransform = `scale(1.04) translateX(${-14 + progress * 28}px)`;
-  else if (cameraType === 'drift') cameraTransform = `scale(${1.02 + Math.sin(progress * Math.PI) * 0.025})`;
 
-  // Layout alignment
+  let cameraTransform = 'scale(1)';
+  if (cameraType === 'push' || cameraType === 'slow-zoom-in') {
+    cameraTransform = `scale(${1 + progress * 0.08})`;
+  } else if (cameraType === 'pull' || cameraType === 'slow-zoom-out') {
+    cameraTransform = `scale(${1.09 - progress * 0.08})`;
+  } else if (cameraType === 'pan-left') {
+    cameraTransform = `scale(1.07) translateX(${18 - progress * 36}px)`;
+  } else if (cameraType === 'pan-right') {
+    cameraTransform = `scale(1.07) translateX(${-18 + progress * 36}px)`;
+  } else if (cameraType === 'drift' || cameraType === 'gentle-drift') {
+    cameraTransform = `scale(1.05) translate(${Math.sin(progress * Math.PI) * 10}px, ${Math.cos(progress * Math.PI) * -6}px)`;
+  }
+
+  // STORY MODE FULL-BLEED CINEMA FRAME
+  if (templateStyle === 'story-mode' || scene.layout === 'story-frame') {
+    return (
+      <AbsoluteFill
+        style={{
+          backgroundColor: '#050609',
+          fontFamily: fontFamily || 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+          overflow: 'hidden',
+        }}
+      >
+        {scene.imageUrl ? (
+          <AbsoluteFill style={{ transform: cameraTransform }}>
+            <Img
+              src={scene.imageUrl}
+              style={{
+                width: '100%',
+                height: '100%',
+                objectFit: 'cover',
+              }}
+            />
+          </AbsoluteFill>
+        ) : (
+          /* Stylized atmospheric animated fallback if AI image generation was skipped */
+          <AbsoluteFill
+            style={{
+              background: scene.canvas?.background || 'radial-gradient(circle at 50% 40%, #1e293b 0%, #05070d 100%)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              transform: cameraTransform,
+            }}
+          >
+            <MotionArtwork
+              kind={scene.canvas?.backdropArtwork || 'character-story'}
+              frame={localFrame}
+              fps={fps}
+              accentColor={colors.accentColor}
+              secondaryColor={colors.secondaryColor}
+              inkColor="#f8fafc"
+              size={isPortrait ? 640 : 540}
+            />
+          </AbsoluteFill>
+        )}
+
+        {/* Cinematic Lighting Vignette + Soft Lower-Third Shadow for crisp narrative captions */}
+        <AbsoluteFill
+          style={{
+            background:
+              'linear-gradient(to bottom, rgba(0,0,0,0.22) 0%, transparent 25%, transparent 62%, rgba(0,0,0,0.68) 100%)',
+            pointerEvents: 'none',
+          }}
+        />
+      </AbsoluteFill>
+    );
+  }
+
+  // MOTION GRAPHICS LAYER
   const layout = scene.layout || 'centered';
-  const isLeftAligned = layout === 'bubble-stage' || layout === 'editorial-offset' || layout === 'split-left';
+  const isLeftAligned = !isPortrait && (layout === 'bubble-stage' || layout === 'editorial-offset' || layout === 'split-left');
 
   return (
     <AbsoluteFill
@@ -1162,7 +1314,6 @@ const SceneLayer: React.FC<{
         overflow: 'hidden',
       }}
     >
-      {/* Optional Atmospheric Blurred Backdrop Artwork */}
       {(scene.canvas?.backdropArtwork || scene.canvas?.mode === 'blur-backdrop') && (
         <AbsoluteFill
           style={{
@@ -1187,7 +1338,6 @@ const SceneLayer: React.FC<{
         </AbsoluteFill>
       )}
 
-      {/* Optional Subtle Background Pattern (Only if chosen by AI) */}
       {pattern === 'minimal-grid' && (
         <AbsoluteFill
           style={{
@@ -1207,23 +1357,22 @@ const SceneLayer: React.FC<{
         />
       )}
 
-      {/* Scene Foreground Composition */}
       <AbsoluteFill
         style={{
           transform: cameraTransform,
           display: 'flex',
-          flexDirection: layout === 'split-stage' ? 'row' : 'column',
+          flexDirection: layout === 'split-stage' && !isPortrait ? 'row' : 'column',
           alignItems: isLeftAligned ? 'flex-start' : 'center',
           justifyContent: 'center',
           textAlign: isLeftAligned ? 'left' : 'center',
-          padding: layout === 'card-wave' ? '50px 90px 135px 90px' : '70px 110px 110px 110px',
-          gap: layout === 'card-wave' ? 34 : 24,
+          padding: isPortrait ? '90px 60px 180px 60px' : layout === 'card-wave' ? '50px 90px 135px 90px' : '70px 110px 110px 110px',
+          gap: layout === 'card-wave' ? 30 : 24,
           ...scene.containerStyle,
         }}
       >
         {(scene.elements || []).map((el, idx) => (
           <React.Fragment key={idx}>
-            {renderElement(el, localFrame, fps, colors)}
+            {renderElement(el, localFrame, fps, isPortrait, colors)}
           </React.Fragment>
         ))}
       </AbsoluteFill>
@@ -1232,7 +1381,64 @@ const SceneLayer: React.FC<{
 };
 
 /**
- * Adaptive Bottom Kinetic Subtitles (Contrast-aware for white, vibrant, and dark scenes)
+ * Story Mode Warm Conversational Subtitles (Matches the reference video's warm gold/amber narrative captions!)
+ */
+const StoryModeSubtitles: React.FC<{
+  text: string;
+  frame: number;
+  durationInFrames: number;
+  isPortrait: boolean;
+}> = ({ text, frame, durationInFrames, isPortrait }) => {
+  if (!text || text.trim().length === 0) return null;
+
+  const words = React.useMemo(() => text.trim().split(/\s+/).filter(Boolean), [text]);
+  if (words.length === 0) return null;
+
+  const phrases = React.useMemo(() => {
+    const list: string[] = [];
+    const chunkSize = isPortrait ? 5 : 7;
+    for (let i = 0; i < words.length; i += chunkSize) {
+      list.push(words.slice(i, i + chunkSize).join(' '));
+    }
+    return list;
+  }, [words, isPortrait]);
+
+  const progressRatio = Math.max(0, Math.min(0.999, frame / Math.max(1, durationInFrames)));
+  const phraseIdx = Math.min(phrases.length - 1, Math.floor(progressRatio * phrases.length));
+  const currentPhrase = phrases[phraseIdx] || '';
+
+  return (
+    <div
+      style={{
+        position: 'absolute',
+        bottom: isPortrait ? '13%' : '8%',
+        left: '50%',
+        transform: 'translateX(-50%)',
+        width: '86%',
+        maxWidth: 1100,
+        textAlign: 'center',
+        pointerEvents: 'none',
+        zIndex: 45,
+      }}
+    >
+      <span
+        style={{
+          fontSize: isPortrait ? 46 : 42,
+          fontWeight: 800,
+          lineHeight: 1.28,
+          color: '#fde047',
+          textShadow: '0 4px 16px rgba(0,0,0,0.95), 0 2px 6px rgba(0,0,0,0.98)',
+          letterSpacing: '-0.01em',
+        }}
+      >
+        {currentPhrase}
+      </span>
+    </div>
+  );
+};
+
+/**
+ * Motion Graphics Kinetic Subtitles (Contrast-aware for white, vibrant, and dark scenes)
  */
 const DynamicKineticSubtitles: React.FC<{
   text: string;
@@ -1240,7 +1446,8 @@ const DynamicKineticSubtitles: React.FC<{
   durationInFrames: number;
   accentColor: string;
   isLightScene: boolean;
-}> = ({ text, frame, durationInFrames, accentColor, isLightScene }) => {
+  isPortrait: boolean;
+}> = ({ text, frame, durationInFrames, accentColor, isLightScene, isPortrait }) => {
   if (!text || text.trim().length === 0) return null;
 
   const words = React.useMemo(() => text.trim().split(/\s+/).filter(Boolean), [text]);
@@ -1265,21 +1472,20 @@ const DynamicKineticSubtitles: React.FC<{
     <div
       style={{
         position: 'absolute',
-        bottom: 38,
+        bottom: isPortrait ? 90 : 38,
         left: '50%',
         transform: 'translateX(-50%)',
-        maxWidth: 1480,
+        maxWidth: isPortrait ? 920 : 1480,
         width: '90%',
         textAlign: 'center',
         pointerEvents: 'none',
         zIndex: 40,
       }}
     >
-      <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 14, flexWrap: 'wrap' }}>
+      <div style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '10px 18px', flexWrap: 'wrap' }}>
         {activePhrase.map((word, wIdx) => {
           const isCurrent = wIdx === activeWordInPhrase;
           const isPast = wIdx < activeWordInPhrase;
-
           const baseColor = isLightScene
             ? isPast
               ? '#0f172a'
@@ -1292,7 +1498,7 @@ const DynamicKineticSubtitles: React.FC<{
             <span
               key={`${phraseIndex}-${wIdx}`}
               style={{
-                fontSize: 38,
+                fontSize: isPortrait ? 34 : 38,
                 fontWeight: 900,
                 textTransform: 'uppercase',
                 letterSpacing: '-0.01em',
@@ -1318,6 +1524,7 @@ const PALETTE_FALLBACK = ['#dc2626', '#2563eb', '#f59e0b', '#059669', '#7c3aed']
 
 export const FreeformVideoCanvas: React.FC<FreeformVideoProps> = ({
   durationSeconds = 15,
+  templateStyle = 'motion-graphics',
   audioFile,
   audioVolume = 0.65,
   subtitles,
@@ -1326,7 +1533,8 @@ export const FreeformVideoCanvas: React.FC<FreeformVideoProps> = ({
   scenes = defaultFreeformProps.scenes,
 }) => {
   const frame = useCurrentFrame();
-  const { fps, durationInFrames } = useVideoConfig();
+  const { fps, durationInFrames, width, height } = useVideoConfig();
+  const isPortrait = height > width;
   const palette = colorPalette && colorPalette.length > 0 ? colorPalette : PALETTE_FALLBACK;
 
   const safeScenes = scenes && scenes.length > 0 ? scenes : defaultFreeformProps.scenes;
@@ -1357,15 +1565,14 @@ export const FreeformVideoCanvas: React.FC<FreeformVideoProps> = ({
   const sceneLocalFrame = frame - currentWindow.start;
   const activeColors = getSceneColors(activeScene, palette[activeIndex % palette.length]);
 
-  // Transition calculation against previous scene during entry
   const prevScene = activeIndex > 0 ? safeScenes[activeIndex - 1] : null;
   const prevWindow = activeIndex > 0 ? sceneWindows[activeIndex - 1] : null;
+  const defaultTransType: TransitionType = templateStyle === 'story-mode' ? 'cross-dissolve' : 'curtain-wipe-left';
   const transDur = Math.min(activeScene.transition?.durationFrames || 16, Math.floor(currentWindow.duration / 2));
   const isTransitioning = Boolean(prevScene && sceneLocalFrame < transDur);
   const tRaw = isTransitioning ? sceneLocalFrame / Math.max(1, transDur) : 1;
-  // Smooth ease-out cubic for clean geometric wipes & chevron openings
   const tEased = isTransitioning ? 1 - Math.pow(1 - tRaw, 3) : 1;
-  const tType: TransitionType = activeScene.transition?.type || 'curtain-wipe-left';
+  const tType: TransitionType = activeScene.transition?.type || defaultTransType;
   const tColor = activeScene.transition?.color || activeColors.accentColor;
 
   let outgoingStyle: React.CSSProperties = {};
@@ -1377,15 +1584,13 @@ export const FreeformVideoCanvas: React.FC<FreeformVideoProps> = ({
       case 'curtain-wipe-left': {
         const revealLeftPct = Math.round((1 - tEased) * 100);
         incomingStyle = { clipPath: `inset(0 0 0 ${revealLeftPct}%)` };
-        // Thin leading color ribbon right on the wipe boundary
-        const curtainLeftPct = (1 - tEased) * 100;
         transitionOverlay = (
           <div
             style={{
               position: 'absolute',
               top: 0,
               bottom: 0,
-              left: `${curtainLeftPct}%`,
+              left: `${(1 - tEased) * 100}%`,
               width: '10%',
               backgroundColor: tColor,
               boxShadow: '-10px 0 30px rgba(0,0,0,0.2)',
@@ -1426,31 +1631,18 @@ export const FreeformVideoCanvas: React.FC<FreeformVideoProps> = ({
         incomingStyle = {
           clipPath: `polygon(0% ${topEdge}%, 50% ${topTip}%, 100% ${topEdge}%, 100% ${botEdge}%, 50% ${botTip}%, 0% ${botEdge}%)`,
         };
-        // Bold top & bottom V-chevron colored blades parting cleanly from center
         transitionOverlay = (
-          <svg
-            viewBox="0 0 100 100"
-            preserveAspectRatio="none"
-            style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none', zIndex: 35 }}
-          >
-            <polygon
-              points={`0,${Math.max(-15, topEdge - 10)} 50,${Math.max(-15, topTip - 10)} 100,${Math.max(-15, topEdge - 10)} 100,${topEdge} 50,${topTip} 0,${topEdge}`}
-              fill={tColor}
-            />
-            <polygon
-              points={`0,${botEdge} 50,${botTip} 100,${botEdge} 100,${Math.min(115, botEdge + 10)} 50,${Math.min(115, botTip + 10)} 0,${Math.min(115, botEdge + 10)}`}
-              fill={tColor}
-            />
+          <svg viewBox="0 0 100 100" preserveAspectRatio="none" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none', zIndex: 35 }}>
+            <polygon points={`0,${Math.max(-15, topEdge - 10)} 50,${Math.max(-15, topTip - 10)} 100,${Math.max(-15, topEdge - 10)} 100,${topEdge} 50,${topTip} 0,${topEdge}`} fill={tColor} />
+            <polygon points={`0,${botEdge} 50,${botTip} 100,${botEdge} 100,${Math.min(115, botEdge + 10)} 50,${Math.min(115, botTip + 10)} 0,${Math.min(115, botEdge + 10)}`} fill={tColor} />
           </svg>
         );
         break;
       }
 
-      case 'circle-iris': {
-        const radius = Math.round(tEased * 145);
-        incomingStyle = { clipPath: `circle(${radius}% at 50% 50%)` };
+      case 'circle-iris':
+        incomingStyle = { clipPath: `circle(${Math.round(tEased * 145)}% at 50% 50%)` };
         break;
-      }
 
       case 'slide-push-left':
         outgoingStyle = { transform: `translateX(${-tEased * 100}%)` };
@@ -1467,6 +1659,11 @@ export const FreeformVideoCanvas: React.FC<FreeformVideoProps> = ({
         incomingStyle = { transform: `scale(${0.92 + tEased * 0.08})`, opacity: tRaw };
         break;
 
+      case 'fade-black':
+        outgoingStyle = { opacity: tRaw < 0.5 ? 1 - tRaw * 2 : 0 };
+        incomingStyle = { opacity: tRaw >= 0.5 ? (tRaw - 0.5) * 2 : 0 };
+        break;
+
       case 'cross-dissolve':
       default:
         incomingStyle = { opacity: tRaw };
@@ -1478,11 +1675,10 @@ export const FreeformVideoCanvas: React.FC<FreeformVideoProps> = ({
     <AbsoluteFill
       style={{
         overflow: 'hidden',
-        backgroundColor: activeColors.bg,
+        backgroundColor: templateStyle === 'story-mode' ? '#050609' : activeColors.bg,
         fontFamily: globalStyle?.fontFamily || 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
       }}
     >
-      {/* Outgoing Scene during active transition */}
       {isTransitioning && prevScene && prevWindow && (
         <AbsoluteFill style={outgoingStyle}>
           <SceneLayer
@@ -1490,19 +1686,22 @@ export const FreeformVideoCanvas: React.FC<FreeformVideoProps> = ({
             localFrame={prevWindow.duration - 1}
             sceneDuration={prevWindow.duration}
             fps={fps}
+            isPortrait={isPortrait}
+            templateStyle={templateStyle}
             fallbackAccent={palette[(activeIndex - 1) % palette.length]}
             fontFamily={globalStyle?.fontFamily}
           />
         </AbsoluteFill>
       )}
 
-      {/* Active / Incoming Scene */}
       <AbsoluteFill style={incomingStyle}>
         <SceneLayer
           scene={activeScene}
           localFrame={sceneLocalFrame}
           sceneDuration={currentWindow.duration}
           fps={fps}
+          isPortrait={isPortrait}
+          templateStyle={templateStyle}
           fallbackAccent={palette[activeIndex % palette.length]}
           fontFamily={globalStyle?.fontFamily}
         />
@@ -1510,15 +1709,24 @@ export const FreeformVideoCanvas: React.FC<FreeformVideoProps> = ({
 
       {transitionOverlay}
 
-      {/* Adaptive Kinetic Subtitles */}
       {subtitles && !activeScene.hideCaptions && (
-        <DynamicKineticSubtitles
-          text={subtitles}
-          frame={frame}
-          durationInFrames={durationInFrames}
-          accentColor={activeColors.accentColor}
-          isLightScene={activeColors.light}
-        />
+        templateStyle === 'story-mode' ? (
+          <StoryModeSubtitles
+            text={subtitles}
+            frame={frame}
+            durationInFrames={durationInFrames}
+            isPortrait={isPortrait}
+          />
+        ) : (
+          <DynamicKineticSubtitles
+            text={subtitles}
+            frame={frame}
+            durationInFrames={durationInFrames}
+            accentColor={activeColors.accentColor}
+            isLightScene={activeColors.light}
+            isPortrait={isPortrait}
+          />
+        )
       )}
 
       {audioFile && <Audio src={staticFile(audioFile)} volume={audioVolume} />}

@@ -15,12 +15,14 @@ import { ensureAudioLibrary, matchAudioTrack, CURATED_TRACKS } from './audioLibr
 import { VOICES, VOICE_STYLES, generateVoiceover, generateMultiSpeakerVoiceover } from './ttsEngine.js';
 import { generateScript, parseNarrationTurns } from './scriptGenerator.js';
 import { directVideoPrompt } from './aiDirector.js';
+import { populatePlanMediaAssets } from './imageGenerator.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const VIDEO_DIR = fs.existsSync(join(__dirname, 'video')) ? join(__dirname, 'video') : join(__dirname, '..', 'video');
 const REMOTION_ENTRY = join(VIDEO_DIR, 'src', 'index.ts');
 const OUTPUT_DIR = join(__dirname, 'output');
 const UPLOADS_DIR = join(OUTPUT_DIR, 'uploads');
+const GENERATED_DIR = join(OUTPUT_DIR, 'generated');
 const MANIFEST_FILE = join(OUTPUT_DIR, 'videos.json');
 const AUDIO_OUTPUT_DIR = join(VIDEO_DIR, 'public', 'audio');
 const PORT = Number(process.env.PORT || process.env.DASHBOARD_PORT || 3002);
@@ -29,6 +31,7 @@ const GEMINI_MODEL = 'gemini-3.5-flash';
 // Ensure directories exist
 await mkdir(OUTPUT_DIR, { recursive: true });
 await mkdir(UPLOADS_DIR, { recursive: true });
+await mkdir(GENERATED_DIR, { recursive: true });
 await mkdir(AUDIO_OUTPUT_DIR, { recursive: true });
 
 // Setup Multer for audio & video uploads
@@ -75,12 +78,13 @@ app.use(cors());
 app.use(express.json({ limit: '50mb' }));
 app.use('/videos', express.static(OUTPUT_DIR));
 app.use('/uploads', express.static(UPLOADS_DIR));
+app.use('/generated', express.static(GENERATED_DIR));
 app.use('/audio', express.static(join(VIDEO_DIR, 'public', 'audio')));
 
 const DIST_DIR = join(__dirname, 'dist');
 app.use(express.static(DIST_DIR));
 app.get('*', (req, res, next) => {
-  if (req.path.startsWith('/api') || req.path.startsWith('/videos') || req.path.startsWith('/uploads')) {
+  if (req.path.startsWith('/api') || req.path.startsWith('/videos') || req.path.startsWith('/uploads') || req.path.startsWith('/generated')) {
     return next();
   }
   res.sendFile(join(DIST_DIR, 'index.html'), (err) => {
@@ -235,6 +239,9 @@ function updateJob(jobId, patch) {
 async function runVideoJob(jobId, body) {
   const {
     mode = 'prompt',
+    templateStyle = 'motion-graphics',
+    aspectRatio,
+    includeAiVisuals = true,
     apiKey,
     prompt = '',
     durationSeconds = 15,
@@ -251,6 +258,8 @@ async function runVideoJob(jobId, body) {
   } = body;
 
   try {
+    const resolvedStyle = reviewedPlan?.templateStyle || (templateStyle === 'story-mode' ? 'story-mode' : 'motion-graphics');
+    const resolvedRatio = reviewedPlan?.aspectRatio || aspectRatio || (resolvedStyle === 'story-mode' ? '9:16' : '16:9');
     const isLongform = mode === 'longform' || Number(targetDurationMinutes) > 2;
     const cpuCount = Math.max(2, Math.min(4, os.cpus().length));
 
@@ -270,11 +279,39 @@ async function runVideoJob(jobId, body) {
         durationSeconds: Number(durationSeconds) || 15,
         isLongform,
         targetDurationMinutes: Number(targetDurationMinutes) || 5,
+        templateStyle: resolvedStyle,
+        aspectRatio: resolvedRatio,
       });
     }
 
     const chosenVoice = voice || plan.suggestedVoice || 'Charon';
     const chosenStyle = voiceStyle || plan.suggestedTone || 'storytelling and narrative';
+
+    // Generate AI images & consistent characters when enabled
+    if (includeAiVisuals !== false) {
+      updateJob(jobId, {
+        stage: 'artwork',
+        message: resolvedStyle === 'story-mode'
+          ? 'Generating consistent 3D Story Mode scenes & characters...'
+          : 'Generating bespoke editorial images & characters...',
+        progress: 12,
+      });
+      await populatePlanMediaAssets({
+        apiKey: apiKey.trim(),
+        plan,
+        outputDir: join(GENERATED_DIR, jobId),
+        baseUrl: `http://127.0.0.1:${PORT}/generated/${jobId}`,
+        aspectRatio: resolvedRatio,
+        templateStyle: resolvedStyle,
+        onProgress: ({ completed, total, message }) => {
+          updateJob(jobId, {
+            stage: 'artwork',
+            message: message || `Generating visuals (${completed}/${total})...`,
+            progress: Math.min(24, 12 + Math.round((completed / Math.max(1, total)) * 12)),
+          });
+        },
+      });
+    }
 
     // Fast bundle check (already pre-warmed, takes 0ms)
     const serveUrl = await getBundleLocation((bundlePct) => {
@@ -327,6 +364,8 @@ async function runVideoJob(jobId, body) {
           : Math.max(10, Math.ceil((chapter.narration.split(/\s+/).length / 150) * 60));
 
         const chapterProps = {
+          aspectRatio: resolvedRatio,
+          templateStyle: resolvedStyle,
           durationSeconds: chapterDuration,
           subtitles: chapter.narration,
           globalStyle: plan.globalStyle || { primaryColor: '#ef233c' },
@@ -432,6 +471,8 @@ async function runVideoJob(jobId, body) {
         uploadedAudioPath: uploadedAudioPath || null,
         plan,
         totalChapters,
+        templateStyle: resolvedStyle,
+        aspectRatio: resolvedRatio,
         mode: 'longform',
       };
 
@@ -485,6 +526,8 @@ async function runVideoJob(jobId, body) {
     });
 
     const finalCanvasProps = {
+      aspectRatio: resolvedRatio,
+      templateStyle: resolvedStyle,
       durationSeconds: calculatedDuration,
       subtitles: plan.subtitles || plan.voiceoverScript,
       globalStyle: plan.globalStyle || { primaryColor: '#ef233c' },
@@ -590,6 +633,8 @@ async function runVideoJob(jobId, body) {
       uploadedAudioPath: uploadedAudioPath || null,
       matchedTrack: matchedTrackInfo || plan.soundDesign?.matchedTrack || null,
       plan,
+      templateStyle: resolvedStyle,
+      aspectRatio: resolvedRatio,
       mode: 'prompt',
     };
 
@@ -634,7 +679,7 @@ app.get('/api/voices', (req, res) => {
  */
 app.post('/api/direct-prompt', async (req, res) => {
   try {
-    const { apiKey, prompt, durationSeconds, isLongform, targetDurationMinutes } = req.body || {};
+    const { apiKey, prompt, durationSeconds, isLongform, targetDurationMinutes, templateStyle, aspectRatio } = req.body || {};
     if (!apiKey?.trim()) {
       return res.status(400).json({ error: 'Gemini API key is required' });
     }
@@ -648,6 +693,8 @@ app.post('/api/direct-prompt', async (req, res) => {
       durationSeconds: Number(durationSeconds) || 15,
       isLongform: Boolean(isLongform),
       targetDurationMinutes: Number(targetDurationMinutes) || 5,
+      templateStyle: templateStyle === 'story-mode' ? 'story-mode' : 'motion-graphics',
+      aspectRatio: aspectRatio || (templateStyle === 'story-mode' ? '9:16' : '16:9'),
     });
 
     res.json({ success: true, plan });

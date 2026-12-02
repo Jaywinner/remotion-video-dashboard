@@ -47,6 +47,9 @@ export default function App() {
   const [durationSeconds, setDurationSeconds] = useState(15);
   const [targetDurationMinutes, setTargetDurationMinutes] = useState(5);
   const [renderQuality, setRenderQuality] = useState('fast'); // 'fast' | 'high'
+  const [templateStyle, setTemplateStyle] = useState('motion-graphics'); // 'motion-graphics' | 'story-mode'
+  const [aspectRatio, setAspectRatio] = useState('16:9'); // '16:9' | '9:16'
+  const [includeAiVisuals, setIncludeAiVisuals] = useState(true);
 
   // Reviewed / Extracted Plan State
   const [directorPlan, setDirectorPlan] = useState(null);
@@ -240,6 +243,24 @@ export default function App() {
     }
   }
 
+  function selectTemplate(nextStyle) {
+    setTemplateStyle(nextStyle);
+    setAspectRatio(nextStyle === 'story-mode' ? '9:16' : '16:9');
+    if (directorPlan && directorPlan.templateStyle !== nextStyle) {
+      setDirectorPlan(null);
+      setAnalyzedPrompt('');
+    }
+    if (nextStyle === 'story-mode' && prompt.startsWith('Living in Paris:')) {
+      setPrompt(
+        'A quiet heartfelt Pixar-style story about an old clockmaker who stays up every night repairing broken toys for neighborhood kids, until one Christmas Eve the toys quietly repair his shop for him.'
+      );
+    } else if (nextStyle === 'motion-graphics' && prompt.startsWith('A quiet heartfelt Pixar-style story')) {
+      setPrompt(
+        'Living in Paris: Romanticizing the small everyday moments, from the morning walk along the Seine to the aroma of espresso in a quiet corner bistro.'
+      );
+    }
+  }
+
   // AI Director: Parse Prompt, Extract Voiceover Speech, & Analyze Background Audio
   async function handleAnalyzePrompt() {
     if (!apiKey.trim()) {
@@ -265,6 +286,8 @@ export default function App() {
           durationSeconds: Number(durationSeconds),
           isLongform: durationMode === 'long',
           targetDurationMinutes: Number(targetDurationMinutes),
+          templateStyle,
+          aspectRatio,
         }),
       });
 
@@ -336,6 +359,9 @@ export default function App() {
 
       const payload = {
         mode: durationMode === 'long' ? 'longform' : 'prompt',
+        templateStyle,
+        aspectRatio,
+        includeAiVisuals,
         apiKey: apiKey.trim(),
         prompt: prompt.trim(),
         durationSeconds: Number(durationSeconds),
@@ -510,7 +536,16 @@ export default function App() {
       ];
 
     // 6. Construct full editable directorPlan
+    const restoredStyle = vid.templateStyle || vid.plan?.templateStyle || 'motion-graphics';
+    const restoredRatio = vid.aspectRatio || vid.plan?.aspectRatio || (vid.height > vid.width ? '9:16' : '16:9');
+    setTemplateStyle(restoredStyle);
+    setAspectRatio(restoredRatio);
+
     const fullPlan = {
+      templateStyle: restoredStyle,
+      aspectRatio: restoredRatio,
+      characterBible: vid.plan?.characterBible || null,
+      visualStoryboard: vid.plan?.visualStoryboard || '',
       title,
       voiceoverScript: script,
       subtitles: vid.plan?.subtitles || script,
@@ -624,6 +659,62 @@ export default function App() {
                 {keyStatus.state === 'invalid' && <span className="key-status invalid">✕ {keyStatus.message}</span>}
               </div>
 
+              {/* Video Style Template Selector (Pick BEFORE AI Analyze / Generate) */}
+              <div className="field">
+                <label>Video Style Template</label>
+                <div className="template-grid">
+                  <button
+                    type="button"
+                    className={`template-card ${templateStyle === 'motion-graphics' ? 'active' : ''}`}
+                    onClick={() => selectTemplate('motion-graphics')}
+                  >
+                    <span className="template-card-title">🎨 Motion Graphics</span>
+                    <span className="template-card-desc">
+                      Editorial typography, geometric wipes, animated characters & AI imagery
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className={`template-card story ${templateStyle === 'story-mode' ? 'active' : ''}`}
+                    onClick={() => selectTemplate('story-mode')}
+                  >
+                    <span className="template-card-title">📖 Story Mode</span>
+                    <span className="template-card-desc">
+                      3D Pixar-style animated short film with consistent characters & cinema captions
+                    </span>
+                  </button>
+                </div>
+
+                <div className="template-options-bar">
+                  <div className="aspect-pills">
+                    <button
+                      type="button"
+                      className={`aspect-pill ${aspectRatio === '16:9' ? 'active' : ''}`}
+                      onClick={() => setAspectRatio('16:9')}
+                    >
+                      🖥️ 16:9 Widescreen
+                    </button>
+                    <button
+                      type="button"
+                      className={`aspect-pill ${aspectRatio === '9:16' ? 'active' : ''}`}
+                      onClick={() => setAspectRatio('9:16')}
+                    >
+                      📱 9:16 Vertical (Shorts)
+                    </button>
+                  </div>
+
+                  <label className="ai-visuals-check">
+                    <input
+                      type="checkbox"
+                      checked={includeAiVisuals}
+                      onChange={(e) => setIncludeAiVisuals(e.target.checked)}
+                    />
+                    ✨ Generate AI Images & Characters
+                  </label>
+                </div>
+              </div>
+
               {/* Natural Creative Prompt (Editable) */}
               <div className="field">
                 <label htmlFor="creative-prompt">Creative Director Prompt</label>
@@ -656,7 +747,9 @@ export default function App() {
                 <div className="plan-card">
                   <div className="plan-header">
                     <h3>🎯 Production Plan & Cinematography Details</h3>
-                    <span className="badge-tag">Review & Edit</span>
+                    <span className="badge-tag">
+                      {(directorPlan.templateStyle || templateStyle) === 'story-mode' ? '📖 Story Mode' : '🎨 Motion Graphics'} · {directorPlan.aspectRatio || aspectRatio}
+                    </span>
                   </div>
 
                   {/* 1. Overall Visual Storyboard & Cinematography Arc */}
@@ -674,6 +767,51 @@ export default function App() {
                         onChange={(e) => setDirectorPlan({ ...directorPlan, visualStoryboard: e.target.value })}
                         placeholder="Overall visual cinematography narrative..."
                       />
+                    </div>
+                  )}
+
+                  {/* Story Mode Character Bible (Consistent Cast & Visual Style) */}
+                  {directorPlan.characterBible && (
+                    <div className="character-bible-box">
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <strong style={{ fontSize: '0.82rem', color: '#fbbf24', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                          🎭 Story Character & Art Bible
+                        </strong>
+                        <span className="badge-tag" style={{ background: 'rgba(251,191,36,0.16)', color: '#fbbf24', borderColor: 'rgba(251,191,36,0.4)' }}>
+                          Consistent Cast
+                        </span>
+                      </div>
+                      <input
+                        type="text"
+                        className="script-editor-box"
+                        style={{ fontSize: '0.78rem', padding: '6px 10px', minHeight: 34 }}
+                        value={directorPlan.characterBible.artStyle || ''}
+                        onChange={(e) =>
+                          setDirectorPlan({
+                            ...directorPlan,
+                            characterBible: { ...directorPlan.characterBible, artStyle: e.target.value },
+                          })
+                        }
+                        placeholder="Art style (e.g. 3D Pixar animated look)..."
+                      />
+                      {(directorPlan.characterBible.characters || []).map((char, cIdx) => (
+                        <div key={cIdx} style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: '0.78rem', color: '#e2e8f0' }}>
+                          <strong style={{ color: '#fbbf24', minWidth: 95 }}>{char.name}:</strong>
+                          <input
+                            type="text"
+                            style={{ flex: 1, background: 'rgba(0,0,0,0.35)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 6, color: '#fff', fontSize: '0.78rem', padding: '4px 8px' }}
+                            value={char.visualDescription || ''}
+                            onChange={(e) => {
+                              const nextChars = [...directorPlan.characterBible.characters];
+                              nextChars[cIdx] = { ...nextChars[cIdx], visualDescription: e.target.value };
+                              setDirectorPlan({
+                                ...directorPlan,
+                                characterBible: { ...directorPlan.characterBible, characters: nextChars },
+                              });
+                            }}
+                          />
+                        </div>
+                      ))}
                     </div>
                   )}
 
@@ -778,6 +916,7 @@ export default function App() {
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                         {directorPlan.scenes.map((s, idx) => {
                           const layoutLabels = {
+                            'story-frame': '🎬 3D Animated Story Scene',
                             'bubble-stage': '🫧 Kinetic Words + Floating Bubbles',
                             'split-showcase': '⚖️ Split Artwork Showcase',
                             'split-left': '⚖️ Split Stage',
@@ -821,6 +960,38 @@ export default function App() {
                                 />
                               </div>
 
+                              {/* AI Image / Character Prompt (if applicable) */}
+                              {(s.imagePrompt || s.elements?.some((el) => el.imagePrompt)) && (
+                                <div>
+                                  <span style={{ fontSize: '0.7rem', color: '#fbbf24', textTransform: 'uppercase', letterSpacing: '0.04em', fontWeight: 700, display: 'block', marginBottom: 2 }}>
+                                    🖼️ AI Image / Character Prompt:
+                                  </span>
+                                  <input
+                                    type="text"
+                                    style={{
+                                      width: '100%',
+                                      background: 'rgba(251, 191, 36, 0.08)',
+                                      border: '1px solid rgba(251, 191, 36, 0.25)',
+                                      borderRadius: 6,
+                                      color: '#fef3c7',
+                                      fontSize: '0.78rem',
+                                      padding: '5px 8px',
+                                    }}
+                                    value={s.imagePrompt || s.elements?.find((el) => el.imagePrompt)?.imagePrompt || ''}
+                                    onChange={(e) => {
+                                      const updatedScenes = [...directorPlan.scenes];
+                                      if (updatedScenes[idx].imagePrompt !== undefined) {
+                                        updatedScenes[idx] = { ...updatedScenes[idx], imagePrompt: e.target.value };
+                                      } else {
+                                        const elTarget = updatedScenes[idx].elements?.find((el) => el.imagePrompt);
+                                        if (elTarget) elTarget.imagePrompt = e.target.value;
+                                      }
+                                      setDirectorPlan({ ...directorPlan, scenes: updatedScenes });
+                                    }}
+                                  />
+                                </div>
+                              )}
+
                               {/* On-screen Headline / Text */}
                               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                                 <span style={{ fontSize: '0.75rem', color: '#cbd5e1', fontWeight: 600, minWidth: 60 }}>
@@ -838,7 +1009,8 @@ export default function App() {
                                     padding: '4px 8px',
                                   }}
                                   value={
-                                    s.elements?.find((el) => ['word-cascade', 'split-showcase', 'kinetic-contrast', 'orbital-badge', 'hero-statement', 'kinetic-title', 'quote-card'].includes(el.type))?.content ||
+                                    s.narrationCue ||
+                                    s.elements?.find((el) => ['word-cascade', 'split-showcase', 'kinetic-contrast', 'orbital-badge', 'hero-statement', 'kinetic-title', 'quote-card', 'character-spotlight'].includes(el.type))?.content ||
                                     s.elements?.[1]?.content ||
                                     s.elements?.[0]?.content ||
                                     ''
@@ -849,7 +1021,9 @@ export default function App() {
                                       updatedScenes[idx].elements?.find((el) => ['word-cascade', 'split-showcase', 'kinetic-contrast', 'orbital-badge', 'hero-statement', 'kinetic-title', 'quote-card'].includes(el.type)) ||
                                       updatedScenes[idx].elements?.[1] ||
                                       updatedScenes[idx].elements?.[0];
-                                    if (targetEl) {
+                                    if (updatedScenes[idx].narrationCue !== undefined && (!updatedScenes[idx].elements || updatedScenes[idx].elements.length === 0)) {
+                                      updatedScenes[idx] = { ...updatedScenes[idx], narrationCue: e.target.value };
+                                    } else if (targetEl) {
                                       targetEl.content = e.target.value;
                                     }
                                     setDirectorPlan({ ...directorPlan, scenes: updatedScenes });
@@ -1180,7 +1354,7 @@ export default function App() {
             <>
               <video
                 key={activeVideo.url}
-                className="player-frame"
+                className={`player-frame ${(activeVideo.aspectRatio === '9:16' || activeVideo.height > activeVideo.width) ? 'portrait' : ''}`}
                 controls
                 autoPlay
                 src={activeVideo.url}

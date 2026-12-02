@@ -308,10 +308,19 @@ fieldset {
 
 .player-frame {
   width: 100%;
+  max-height: 540px;
   aspect-ratio: 16 / 9;
   border-radius: var(--radius-sm);
   background: #000;
   display: block;
+  object-fit: contain;
+}
+
+.player-frame.portrait {
+  aspect-ratio: 9 / 16;
+  max-width: 340px;
+  max-height: 580px;
+  margin: 0 auto;
 }
 
 .empty-stage {
@@ -701,4 +710,109 @@ fieldset {
 .scene-desc-textarea:focus {
   border-color: #38bdf8;
   outline: none;
+}
+
+/* Video Style Template Selector */
+.template-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.template-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: 4px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--bg-input);
+  border: 1.5px solid var(--border);
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.1s ease;
+}
+
+.template-card:hover {
+  border-color: rgba(56, 189, 248, 0.5);
+  background: rgba(56, 189, 248, 0.06);
+}
+
+.template-card.active {
+  border-color: #38bdf8;
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.14) 0%, rgba(16, 185, 129, 0.08) 100%);
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.25);
+}
+
+.template-card.story.active {
+  border-color: #fbbf24;
+  background: linear-gradient(135deg, rgba(251, 191, 36, 0.14) 0%, rgba(244, 63, 94, 0.08) 100%);
+  box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.28);
+}
+
+.template-card-title {
+  font-size: 0.9rem;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.template-card-desc {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  line-height: 1.35;
+}
+
+.template-options-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.aspect-pills {
+  display: flex;
+  gap: 6px;
+}
+
+.aspect-pill {
+  padding: 5px 10px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  border-radius: 8px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.aspect-pill.active {
+  background: rgba(56, 189, 248, 0.16);
+  border-color: #38bdf8;
+  color: #f8fafc;
+}
+
+.ai-visuals-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #cbd5e1;
+  cursor: pointer;
+  user-select: none;
+}
+
+.character-bible-box {
+  background: linear-gradient(135deg, rgba(251, 191, 36, 0.08) 0%, rgba(244, 63, 94, 0.06) 100%);
+  border: 1px solid rgba(251, 191, 36, 0.28);
+  border-radius: 10px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
