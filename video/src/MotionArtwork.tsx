@@ -328,8 +328,7 @@ export const MotionArtwork: React.FC<ArtworkProps> = ({
         </svg>
       );
 
-    case 'character-hero':
-    case 'character-story': {
+    case 'character-hero': {
       const blinkScaleY = frame % 95 > 90 ? 0.15 : 1;
       const headTilt = Math.sin(frame / 28) * 3;
       return (
@@ -353,6 +352,68 @@ export const MotionArtwork: React.FC<ArtworkProps> = ({
             {/* Warm Smile */}
             <path d="M180 202 Q200 220 220 202" fill="none" stroke="#0f172a" strokeWidth="5.5" strokeLinecap="round" />
           </g>
+        </svg>
+      );
+    }
+
+    case 'character-story':
+    case 'story-window-light':
+    case 'story-companions':
+    case 'story-close-emotion':
+    case 'story-twilight-horizon': {
+      const drift1 = (frame * 0.45) % 420;
+      const drift2 = (frame * 0.3) % 420;
+      const glowPulse = 0.72 + Math.sin(frame / 24) * 0.14;
+      const silhouetteSway = Math.sin(frame / 36) * 2.5;
+      const isCompanions = kind === 'story-companions';
+      const isTwilight = kind === 'story-twilight-horizon';
+      return (
+        <svg
+          width={size}
+          height={size}
+          viewBox="0 0 400 400"
+          preserveAspectRatio="xMidYMid slice"
+          style={{ width: '100%', height: '100%' }}
+        >
+          <defs>
+            <radialGradient id="storySky" cx="50%" cy="34%" r="72%">
+              <stop offset="0%" stopColor={isTwilight ? '#92400e' : '#b45309'} stopOpacity="0.52" />
+              <stop offset="55%" stopColor="#1e293b" stopOpacity="0.88" />
+              <stop offset="100%" stopColor="#05070d" stopOpacity="1" />
+            </radialGradient>
+            <linearGradient id="lightShaft" x1="0%" y1="0%" x2="80%" y2="100%">
+              <stop offset="0%" stopColor={accentColor} stopOpacity={0.34 * glowPulse} />
+              <stop offset="100%" stopColor={secondaryColor} stopOpacity="0" />
+            </linearGradient>
+          </defs>
+          <rect width="400" height="400" fill="url(#storySky)" />
+          {/* Volumetric diagonal cinema light rays */}
+          <polygon points="40,0 165,0 320,400 120,400" fill="url(#lightShaft)" />
+          <polygon points="190,0 275,0 400,320 295,360" fill="url(#lightShaft)" opacity="0.65" />
+          {/* Distant hillside / workshop depth */}
+          <path d="M0 320 Q120 275 240 310 T400 295 L400 400 L0 400 Z" fill="#0b1120" opacity="0.88" />
+          {/* Warm cinema silhouette figures instead of static circle sticker */}
+          <g transform={`translate(${silhouetteSway}, 0)`}>
+            {isCompanions ? (
+              <>
+                <path d="M115 385 C122 308 142 292 168 292 C194 292 214 308 220 385 Z" fill="#090d16" />
+                <circle cx="168" cy="252" r="28" fill="#090d16" />
+                <path d="M208 385 C215 322 232 308 254 308 C276 308 292 322 298 385 Z" fill="#0f172a" />
+                <circle cx="254" cy="274" r="22" fill="#0f172a" />
+              </>
+            ) : (
+              <>
+                <path d="M136 392 C145 296 170 272 200 272 C230 272 255 296 264 392 Z" fill="#090d16" />
+                <circle cx="200" cy="230" r="34" fill="#090d16" />
+                <circle cx="200" cy="230" r="36" fill="none" stroke={accentColor} strokeWidth="2.2" opacity={0.42 * glowPulse} />
+              </>
+            )}
+          </g>
+          {/* Floating golden dust motes & bokeh embers */}
+          <circle cx="96" cy={400 - drift1} r="3.5" fill={accentColor} opacity="0.55" />
+          <circle cx="288" cy={400 - ((drift1 + 140) % 420)} r="2.5" fill="#fde68a" opacity="0.65" />
+          <circle cx="162" cy={400 - drift2} r="4.5" fill={secondaryColor} opacity="0.32" />
+          <circle cx="332" cy={400 - ((drift2 + 210) % 420)} r="3" fill={accentColor} opacity="0.45" />
         </svg>
       );
     }

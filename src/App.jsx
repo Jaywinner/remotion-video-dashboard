@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 
 const STORAGE_KEY = 'remotion_studio_gemini_key';
+const RESUME_JOB_STORAGE_KEY = 'remotion_studio_story_resume_job';
 
 function nowTime() {
   return new Date().toLocaleTimeString([], { hour12: false });
@@ -78,6 +79,9 @@ export default function App() {
   const [progress, setProgress] = useState(0);
   const [progressMessage, setProgressMessage] = useState('');
   const [error, setError] = useState('');
+  const [resumeJobId, setResumeJobId] = useState(
+    () => localStorage.getItem(RESUME_JOB_STORAGE_KEY) || ''
+  );
   const [logs, setLogs] = useState([]);
   const [videos, setVideos] = useState([]);
   const [activeVideo, setActiveVideo] = useState(null);
@@ -246,15 +250,16 @@ export default function App() {
   function selectTemplate(nextStyle) {
     setTemplateStyle(nextStyle);
     setAspectRatio(nextStyle === 'story-mode' ? '9:16' : '16:9');
+    if (nextStyle === 'story-mode') setIncludeAiVisuals(true);
     if (directorPlan && directorPlan.templateStyle !== nextStyle) {
       setDirectorPlan(null);
       setAnalyzedPrompt('');
     }
     if (nextStyle === 'story-mode' && prompt.startsWith('Living in Paris:')) {
       setPrompt(
-        'A quiet heartfelt Pixar-style story about an old clockmaker who stays up every night repairing broken toys for neighborhood kids, until one Christmas Eve the toys quietly repair his shop for him.'
+        'A quiet heartfelt cinematic 3D animated story about an old clockmaker who stays up every night repairing broken toys for neighborhood kids, until one Christmas Eve the toys quietly repair his shop for him.'
       );
-    } else if (nextStyle === 'motion-graphics' && prompt.startsWith('A quiet heartfelt Pixar-style story')) {
+    } else if (nextStyle === 'motion-graphics' && prompt.startsWith('A quiet heartfelt cinematic 3D animated story')) {
       setPrompt(
         'Living in Paris: Romanticizing the small everyday moments, from the morning walk along the Seine to the aroma of espresso in a quiet corner bistro.'
       );
@@ -322,6 +327,60 @@ export default function App() {
     addLog('Cancelled by user.', 'err');
   }
 
+  function connectToJob(jobId, resumable = false) {
+    if (resumable) {
+      setResumeJobId(jobId);
+      localStorage.setItem(RESUME_JOB_STORAGE_KEY, jobId);
+    }
+
+    eventSourceRef.current?.close();
+    const es = new EventSource(`/api/jobs/${jobId}/stream`);
+    eventSourceRef.current = es;
+
+    let lastStage = '';
+    let lastLogAt = 0;
+    es.onmessage = (event) => {
+      const msg = JSON.parse(event.data);
+      if (typeof msg.progress === 'number') {
+        setProgress(Math.max(0, Math.min(100, msg.progress)));
+      }
+      if (msg.message) setProgressMessage(msg.message);
+
+      const now = Date.now();
+      if (
+        msg.message &&
+        (msg.stage !== lastStage || now - lastLogAt > 2000 || msg.status === 'done' || msg.status === 'error')
+      ) {
+        lastStage = msg.stage || lastStage;
+        lastLogAt = now;
+        addLog(msg.message, msg.status === 'done' ? 'ok' : msg.status === 'error' ? 'err' : 'info');
+      }
+
+      if (msg.status === 'done' && msg.video) {
+        setVideos((prev) => [msg.video, ...prev]);
+        setActiveVideo(msg.video);
+        setIsGenerating(false);
+        setResumeJobId('');
+        localStorage.removeItem(RESUME_JOB_STORAGE_KEY);
+        es.close();
+      } else if (msg.status === 'error') {
+        setError(msg.error || 'Video generation failed.');
+        setIsGenerating(false);
+        es.close();
+      }
+    };
+
+    es.onerror = () => {
+      const errMsg = resumable
+        ? 'Lost connection to the render stream. Continue Story Mode to reconnect or resume from the last checkpoint.'
+        : 'Lost connection to the render stream. Check the server and reconnect if the job is still active.';
+      setError(errMsg);
+      addLog(errMsg, 'err');
+      setIsGenerating(false);
+      es.close();
+    };
+  }
+
   // Submit Video Generation Job
   async function handleSubmit(e) {
     if (e) e.preventDefault();
@@ -361,7 +420,7 @@ export default function App() {
         mode: durationMode === 'long' ? 'longform' : 'prompt',
         templateStyle,
         aspectRatio,
-        includeAiVisuals,
+        includeAiVisuals: templateStyle === 'story-mode' || includeAiVisuals,
         apiKey: apiKey.trim(),
         prompt: prompt.trim(),
         durationSeconds: Number(durationSeconds),
@@ -375,60 +434,69 @@ export default function App() {
         reviewedPlan: planToSend,
       };
 
+      const requestedJobId =
+        templateStyle === 'story-mode' && typeof window.crypto?.randomUUID === 'function'
+          ? window.crypto.randomUUID()
+          : null;
+      if (requestedJobId) {
+        setResumeJobId(requestedJobId);
+        localStorage.setItem(RESUME_JOB_STORAGE_KEY, requestedJobId);
+      }
+
       const res = await fetch('/api/generate-video', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(requestedJobId ? { ...payload, jobId: requestedJobId } : payload),
       });
 
       const data = await res.json();
       if (!res.ok || !data.jobId) {
+        if (requestedJobId && res.status >= 400 && res.status < 500 && res.status !== 409) {
+          setResumeJobId('');
+          localStorage.removeItem(RESUME_JOB_STORAGE_KEY);
+        }
         throw new Error(data.error || 'Failed to start video job.');
       }
 
       addLog(`Job ${data.jobId.slice(0, 8)} started. Streaming progress...`);
-      eventSourceRef.current?.close();
-      const es = new EventSource(`/api/jobs/${data.jobId}/stream`);
-      eventSourceRef.current = es;
+      connectToJob(data.jobId, templateStyle === 'story-mode');
+    } catch (err) {
+      setError(err.message);
+      addLog(err.message, 'err');
+      setIsGenerating(false);
+    }
+  }
 
-      let lastStage = '';
-      let lastLogAt = 0;
-      es.onmessage = (event) => {
-        const msg = JSON.parse(event.data);
-        if (typeof msg.progress === 'number') {
-          setProgress(Math.max(0, Math.min(100, msg.progress)));
+  async function handleContinueStoryJob() {
+    if (!resumeJobId) return;
+    if (!apiKey.trim()) {
+      setError('Enter your Gemini API key to continue the saved Story Mode job.');
+      return;
+    }
+
+    setError('');
+    setProgressMessage('Loading the saved Story Mode checkpoint...');
+    setIsGenerating(true);
+    try {
+      const res = await fetch(`/api/jobs/${resumeJobId}/continue`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ apiKey: apiKey.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.jobId) {
+        if (res.status === 404 || res.status === 409) {
+          setResumeJobId('');
+          localStorage.removeItem(RESUME_JOB_STORAGE_KEY);
         }
-        if (msg.message) setProgressMessage(msg.message);
-
-        const now = Date.now();
-        if (
-          msg.message &&
-          (msg.stage !== lastStage || now - lastLogAt > 2000 || msg.status === 'done' || msg.status === 'error')
-        ) {
-          lastStage = msg.stage || lastStage;
-          lastLogAt = now;
-          addLog(msg.message, msg.status === 'done' ? 'ok' : msg.status === 'error' ? 'err' : 'info');
-        }
-
-        if (msg.status === 'done' && msg.video) {
-          setVideos((prev) => [msg.video, ...prev]);
-          setActiveVideo(msg.video);
-          setIsGenerating(false);
-          es.close();
-        } else if (msg.status === 'error') {
-          setError(msg.error || 'Video generation failed.');
-          setIsGenerating(false);
-          es.close();
-        }
-      };
-
-      es.onerror = () => {
-        const errMsg = 'Lost connection to render stream. Check server terminal.';
-        setError(errMsg);
-        addLog(errMsg, 'err');
-        setIsGenerating(false);
-        es.close();
-      };
+        throw new Error(data.error || 'Could not continue the saved Story Mode job.');
+      }
+      addLog(
+        data.alreadyRunning
+          ? 'Reconnected to the running Story Mode job.'
+          : 'Continuing Story Mode from the last saved checkpoint.'
+      );
+      connectToJob(data.jobId, true);
     } catch (err) {
       setError(err.message);
       addLog(err.message, 'err');
@@ -545,6 +613,7 @@ export default function App() {
       templateStyle: restoredStyle,
       aspectRatio: restoredRatio,
       characterBible: vid.plan?.characterBible || null,
+      visualDirection: vid.plan?.visualDirection || null,
       visualStoryboard: vid.plan?.visualStoryboard || '',
       title,
       voiceoverScript: script,
@@ -681,7 +750,7 @@ export default function App() {
                   >
                     <span className="template-card-title">📖 Story Mode</span>
                     <span className="template-card-desc">
-                      3D Pixar-style animated short film with consistent characters & cinema captions
+                      Story-led montage mixing images, short clips & animation, timed to the voiceover
                     </span>
                   </button>
                 </div>
@@ -707,11 +776,17 @@ export default function App() {
                   <label className="ai-visuals-check">
                     <input
                       type="checkbox"
-                      checked={includeAiVisuals}
+                      checked={templateStyle === 'story-mode' || includeAiVisuals}
+                      disabled={templateStyle === 'story-mode'}
                       onChange={(e) => setIncludeAiVisuals(e.target.checked)}
                     />
-                    ✨ Generate AI Images & Characters
+                    ✨ {templateStyle === 'story-mode' ? 'Generate Mixed Story Media' : 'Generate AI Images & Characters'}
                   </label>
+                  {templateStyle === 'story-mode' && (
+                    <span className="hint" style={{ fontSize: '0.72rem' }}>
+                      Required for Story Mode. If the image or video provider is out of quota, the job will stop instead of rendering placeholder art.
+                    </span>
+                  )}
                 </div>
               </div>
 
@@ -746,7 +821,7 @@ export default function App() {
               {directorPlan && (
                 <div className="plan-card">
                   <div className="plan-header">
-                    <h3>🎯 Production Plan & Cinematography Details</h3>
+                    <h3>{(directorPlan.templateStyle || templateStyle) === 'story-mode' ? '🎯 Story Edit & Media Plan' : '🎯 Production Plan & Cinematography Details'}</h3>
                     <span className="badge-tag">
                       {(directorPlan.templateStyle || templateStyle) === 'story-mode' ? '📖 Story Mode' : '🎨 Motion Graphics'} · {directorPlan.aspectRatio || aspectRatio}
                     </span>
@@ -770,48 +845,76 @@ export default function App() {
                     </div>
                   )}
 
-                  {/* Story Mode Character Bible (Consistent Cast & Visual Style) */}
-                  {directorPlan.characterBible && (
+                  {/* Story visual direction follows locations, objects, and motifs before cast. */}
+                  {(directorPlan.templateStyle || templateStyle) === 'story-mode' && (
                     <div className="character-bible-box">
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                         <strong style={{ fontSize: '0.82rem', color: '#fbbf24', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                          🎭 Story Character & Art Bible
+                          🎨 Story World & Visual Direction
                         </strong>
                         <span className="badge-tag" style={{ background: 'rgba(251,191,36,0.16)', color: '#fbbf24', borderColor: 'rgba(251,191,36,0.4)' }}>
-                          Consistent Cast
+                          Shared visual motifs
                         </span>
                       </div>
                       <input
                         type="text"
                         className="script-editor-box"
                         style={{ fontSize: '0.78rem', padding: '6px 10px', minHeight: 34 }}
-                        value={directorPlan.characterBible.artStyle || ''}
+                        value={directorPlan.visualDirection?.artStyle || ''}
                         onChange={(e) =>
                           setDirectorPlan({
                             ...directorPlan,
-                            characterBible: { ...directorPlan.characterBible, artStyle: e.target.value },
+                            visualDirection: {
+                              ...(directorPlan.visualDirection || {}),
+                              artStyle: e.target.value,
+                            },
                           })
                         }
-                        placeholder="Art style (e.g. 3D Pixar animated look)..."
+                        placeholder="Visual treatment (default: original 2D animation with expressive linework)..."
                       />
-                      {(directorPlan.characterBible.characters || []).map((char, cIdx) => (
-                        <div key={cIdx} style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: '0.78rem', color: '#e2e8f0' }}>
-                          <strong style={{ color: '#fbbf24', minWidth: 95 }}>{char.name}:</strong>
-                          <input
-                            type="text"
-                            style={{ flex: 1, background: 'rgba(0,0,0,0.35)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 6, color: '#fff', fontSize: '0.78rem', padding: '4px 8px' }}
-                            value={char.visualDescription || ''}
-                            onChange={(e) => {
-                              const nextChars = [...directorPlan.characterBible.characters];
-                              nextChars[cIdx] = { ...nextChars[cIdx], visualDescription: e.target.value };
-                              setDirectorPlan({
-                                ...directorPlan,
-                                characterBible: { ...directorPlan.characterBible, characters: nextChars },
-                              });
-                            }}
-                          />
+                      <input
+                        type="text"
+                        className="script-editor-box"
+                        style={{ fontSize: '0.78rem', padding: '6px 10px', minHeight: 34 }}
+                        value={(directorPlan.visualDirection?.recurringMotifs || []).join(', ')}
+                        onChange={(e) =>
+                          setDirectorPlan({
+                            ...directorPlan,
+                            visualDirection: {
+                              ...(directorPlan.visualDirection || {}),
+                              recurringMotifs: e.target.value.split(',').map((motif) => motif.trim()).filter(Boolean),
+                            },
+                          })
+                        }
+                        placeholder="Recurring visual motifs (separate with commas)"
+                      />
+                      {Array.isArray(directorPlan.recurringCharacters) && directorPlan.recurringCharacters.length > 0 && (
+                        <div style={{ marginTop: 8 }}>
+                          <div style={{ fontSize: '0.72rem', color: '#cbd5e1', marginBottom: 5 }}>
+                            Recurring cast references · used for consistent designs, not shown as standalone shots
+                          </div>
+                          {directorPlan.recurringCharacters.map((character, characterIndex) => (
+                            <label key={character.id || character.name || characterIndex} style={{ display: 'block', marginBottom: 6 }}>
+                              <span style={{ display: 'block', fontSize: '0.72rem', color: '#94a3b8', marginBottom: 3 }}>
+                                {character.name || `Character ${characterIndex + 1}`}
+                              </span>
+                              <textarea
+                                className="script-editor-box"
+                                rows={2}
+                                value={character.visualDescription || ''}
+                                onChange={(e) => {
+                                  const recurringCharacters = [...directorPlan.recurringCharacters];
+                                  recurringCharacters[characterIndex] = {
+                                    ...recurringCharacters[characterIndex],
+                                    visualDescription: e.target.value,
+                                  };
+                                  setDirectorPlan({ ...directorPlan, recurringCharacters });
+                                }}
+                              />
+                            </label>
+                          ))}
                         </div>
-                      ))}
+                      )}
                     </div>
                   )}
 
@@ -916,7 +1019,7 @@ export default function App() {
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                         {directorPlan.scenes.map((s, idx) => {
                           const layoutLabels = {
-                            'story-frame': '🎬 3D Animated Story Scene',
+                            'story-frame': '🎬 Story Beat',
                             'bubble-stage': '🫧 Kinetic Words + Floating Bubbles',
                             'split-showcase': '⚖️ Split Artwork Showcase',
                             'split-left': '⚖️ Split Stage',
@@ -932,6 +1035,9 @@ export default function App() {
                           const label = layoutLabels[s.layout] || s.elements?.[0]?.type || s.layout || 'Cut';
                           const themeMode = s.canvas?.mode ? s.canvas.mode.toUpperCase() : 'CUSTOM';
                           const transType = s.transition?.type ? ` · 🎞️ ${s.transition.type}` : '';
+                          const isStoryScene = (directorPlan.templateStyle || templateStyle) === 'story-mode';
+                          const mediaType = s.mediaType || 'image';
+                          const mediaLabel = mediaType === 'video' ? '🎥 VIDEO' : mediaType === 'animation' ? '✨ ANIMATION' : '🖼️ IMAGE';
 
                           return (
                             <div key={idx} className="scene-card-block">
@@ -939,8 +1045,40 @@ export default function App() {
                                 <span style={{ fontSize: '0.8rem', fontWeight: 800, color: '#38bdf8' }}>
                                   SCENE {idx + 1}
                                 </span>
-                                <span className="scene-layout-tag">{themeMode} · {label}{transType}</span>
+                                <span className="scene-layout-tag">{isStoryScene ? `${mediaLabel} · ` : ''}{themeMode} · {label}{transType}</span>
                               </div>
+
+                              {isStoryScene && (
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
+                                  <span style={{ fontSize: '0.72rem', color: '#94a3b8', fontWeight: 700, minWidth: 105 }}>
+                                    Media for beat:
+                                  </span>
+                                  <select
+                                    value={mediaType}
+                                    onChange={(e) => {
+                                      const updatedScenes = [...directorPlan.scenes];
+                                      updatedScenes[idx] = { ...updatedScenes[idx], mediaType: e.target.value };
+                                      setDirectorPlan({ ...directorPlan, scenes: updatedScenes });
+                                    }}
+                                  >
+                                    <option value="image">Generated image + camera motion</option>
+                                    <option value="video">Generated short video</option>
+                                    <option value="animation">Generated animation</option>
+                                  </select>
+                                  {s.mediaReason && (
+                                    <span style={{ fontSize: '0.72rem', color: '#94a3b8' }}>{s.mediaReason}</span>
+                                  )}
+                                </div>
+                              )}
+
+                              {isStoryScene && s.narrationCue && (
+                                <div style={{ marginTop: 6, padding: '7px 9px', borderRadius: 6, background: 'rgba(56,189,248,0.07)' }}>
+                                  <span style={{ fontSize: '0.68rem', color: '#7dd3fc', textTransform: 'uppercase', fontWeight: 700 }}>
+                                    Voiceover segment · timing basis
+                                  </span>
+                                  <div style={{ fontSize: '0.78rem', color: '#e2e8f0', marginTop: 2 }}>{s.narrationCue}</div>
+                                </div>
+                              )}
 
                               {/* Scene Visual Cinematography Description */}
                               <div>
@@ -964,7 +1102,7 @@ export default function App() {
                               {(s.imagePrompt || s.elements?.some((el) => el.imagePrompt)) && (
                                 <div>
                                   <span style={{ fontSize: '0.7rem', color: '#fbbf24', textTransform: 'uppercase', letterSpacing: '0.04em', fontWeight: 700, display: 'block', marginBottom: 2 }}>
-                                    🖼️ AI Image / Character Prompt:
+                                    🖼️ Scene Keyframe Prompt:
                                   </span>
                                   <input
                                     type="text"
@@ -992,7 +1130,7 @@ export default function App() {
                                 </div>
                               )}
 
-                              {/* On-screen Headline / Text */}
+                              {!isStoryScene && (
                               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                                 <span style={{ fontSize: '0.75rem', color: '#cbd5e1', fontWeight: 600, minWidth: 60 }}>
                                   Headline:
@@ -1030,6 +1168,7 @@ export default function App() {
                                   }}
                                 />
                               </div>
+                              )}
                             </div>
                           );
                         })}
@@ -1333,6 +1472,21 @@ export default function App() {
           {error && (
             <div className="status-box status-error" role="alert" style={{ marginTop: 16 }}>
               {error}
+            </div>
+          )}
+          {resumeJobId && !isGenerating && (
+            <div style={{ marginTop: 12 }}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={handleContinueStoryJob}
+                disabled={isGenerating || !apiKey.trim()}
+              >
+                ▶ Continue Story Mode from saved progress
+              </button>
+              <div className="hint" style={{ marginTop: 5, fontSize: '0.72rem' }}>
+                Completed images, clips, narration, and renders are reused; only unfinished steps are retried.
+              </div>
             </div>
           )}
 

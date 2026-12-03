@@ -2,6 +2,8 @@ import React from 'react';
 import {
   AbsoluteFill,
   Img,
+  OffthreadVideo,
+  Sequence,
   interpolate,
   spring,
   useCurrentFrame,
@@ -125,8 +127,12 @@ export interface FreeformScene {
     | 'story-bullets';
   sceneDescription?: string;
   narrationCue?: string;
+  mediaType?: 'image' | 'video' | 'animation';
+  animationStyle?: string;
   imagePrompt?: string;
+  motionPrompt?: string;
   imageUrl?: string;
+  videoUrl?: string;
   hideCaptions?: boolean;
   transition?: {
     type?: TransitionType;
@@ -1220,15 +1226,38 @@ function renderElement(
 const SceneLayer: React.FC<{
   scene: FreeformScene;
   localFrame: number;
+  sceneStartFrame: number;
   sceneDuration: number;
   fps: number;
   isPortrait: boolean;
+  isOutgoingTransition?: boolean;
   templateStyle: 'motion-graphics' | 'story-mode';
   fallbackAccent: string;
   fontFamily?: string;
-}> = ({ scene, localFrame, sceneDuration, fps, isPortrait, templateStyle, fallbackAccent, fontFamily }) => {
+}> = ({
+  scene,
+  localFrame,
+  sceneStartFrame,
+  sceneDuration,
+  fps,
+  isPortrait,
+  isOutgoingTransition = false,
+  templateStyle,
+  fallbackAccent,
+  fontFamily,
+}) => {
   const colors = getSceneColors(scene, fallbackAccent);
   const pattern = scene.canvas?.pattern || 'none';
+  const requestedFallbackArtwork = scene.canvas?.backdropArtwork || 'abstract-waves';
+  const storyFallbackArtwork = [
+    'character-story',
+    'story-window-light',
+    'story-companions',
+    'story-close-emotion',
+    'story-twilight-horizon',
+  ].includes(requestedFallbackArtwork)
+    ? 'abstract-waves'
+    : requestedFallbackArtwork;
   const cameraType = scene.decorations?.cameraMotion || (templateStyle === 'story-mode' ? 'slow-zoom-in' : 'push');
   const progress = Math.min(1, Math.max(0, localFrame / Math.max(1, sceneDuration)));
 
@@ -1245,7 +1274,7 @@ const SceneLayer: React.FC<{
     cameraTransform = `scale(1.05) translate(${Math.sin(progress * Math.PI) * 10}px, ${Math.cos(progress * Math.PI) * -6}px)`;
   }
 
-  // STORY MODE FULL-BLEED CINEMA FRAME
+  // Story scenes use generated keyframes or clips, with a non-character fallback if generation is unavailable.
   if (templateStyle === 'story-mode' || scene.layout === 'story-frame') {
     return (
       <AbsoluteFill
@@ -1255,7 +1284,21 @@ const SceneLayer: React.FC<{
           overflow: 'hidden',
         }}
       >
-        {scene.imageUrl ? (
+        {!isOutgoingTransition && scene.videoUrl ? (
+          <Sequence from={sceneStartFrame} durationInFrames={sceneDuration} layout="none">
+            <AbsoluteFill>
+              <OffthreadVideo
+                src={scene.videoUrl}
+                muted
+                style={{
+                  width: '100%',
+                  height: '100%',
+                  objectFit: 'cover',
+                }}
+              />
+            </AbsoluteFill>
+          </Sequence>
+        ) : scene.imageUrl ? (
           <AbsoluteFill style={{ transform: cameraTransform }}>
             <Img
               src={scene.imageUrl}
@@ -1267,24 +1310,21 @@ const SceneLayer: React.FC<{
             />
           </AbsoluteFill>
         ) : (
-          /* Stylized atmospheric animated fallback if AI image generation was skipped */
+          /* Full-bleed atmospheric animated fallback if AI generation was skipped/exhausted */
           <AbsoluteFill
             style={{
               background: scene.canvas?.background || 'radial-gradient(circle at 50% 40%, #1e293b 0%, #05070d 100%)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
               transform: cameraTransform,
             }}
           >
             <MotionArtwork
-              kind={scene.canvas?.backdropArtwork || 'character-story'}
+              kind={storyFallbackArtwork}
               frame={localFrame}
               fps={fps}
               accentColor={colors.accentColor}
               secondaryColor={colors.secondaryColor}
               inkColor="#f8fafc"
-              size={isPortrait ? 640 : 540}
+              size={isPortrait ? 1920 : 1920}
             />
           </AbsoluteFill>
         )}
@@ -1684,9 +1724,11 @@ export const FreeformVideoCanvas: React.FC<FreeformVideoProps> = ({
           <SceneLayer
             scene={prevScene}
             localFrame={prevWindow.duration - 1}
+            sceneStartFrame={prevWindow.start}
             sceneDuration={prevWindow.duration}
             fps={fps}
             isPortrait={isPortrait}
+            isOutgoingTransition={true}
             templateStyle={templateStyle}
             fallbackAccent={palette[(activeIndex - 1) % palette.length]}
             fontFamily={globalStyle?.fontFamily}
@@ -1698,9 +1740,11 @@ export const FreeformVideoCanvas: React.FC<FreeformVideoProps> = ({
         <SceneLayer
           scene={activeScene}
           localFrame={sceneLocalFrame}
+          sceneStartFrame={currentWindow.start}
           sceneDuration={currentWindow.duration}
           fps={fps}
           isPortrait={isPortrait}
+          isOutgoingTransition={false}
           templateStyle={templateStyle}
           fallbackAccent={palette[activeIndex % palette.length]}
           fontFamily={globalStyle?.fontFamily}
@@ -1712,9 +1756,9 @@ export const FreeformVideoCanvas: React.FC<FreeformVideoProps> = ({
       {subtitles && !activeScene.hideCaptions && (
         templateStyle === 'story-mode' ? (
           <StoryModeSubtitles
-            text={subtitles}
-            frame={frame}
-            durationInFrames={durationInFrames}
+            text={activeScene.narrationCue !== undefined ? activeScene.narrationCue : subtitles}
+            frame={activeScene.narrationCue !== undefined ? sceneLocalFrame : frame}
+            durationInFrames={activeScene.narrationCue !== undefined ? currentWindow.duration : durationInFrames}
             isPortrait={isPortrait}
           />
         ) : (

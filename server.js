@@ -2,7 +2,7 @@ import express from 'express';
 import cors from 'cors';
 import multer from 'multer';
 import os from 'os';
-import { mkdir, readFile, writeFile, unlink } from 'fs/promises';
+import { mkdir, readFile, writeFile, rename, unlink } from 'fs/promises';
 import { join, dirname, extname } from 'path';
 import { randomUUID } from 'crypto';
 import { fileURLToPath } from 'url';
@@ -16,6 +16,7 @@ import { VOICES, VOICE_STYLES, generateVoiceover, generateMultiSpeakerVoiceover 
 import { generateScript, parseNarrationTurns } from './scriptGenerator.js';
 import { directVideoPrompt } from './aiDirector.js';
 import { populatePlanMediaAssets } from './imageGenerator.js';
+import { getUnresolvedStorySceneNumbers, prepareStoryPlan } from './storyMode.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const VIDEO_DIR = fs.existsSync(join(__dirname, 'video')) ? join(__dirname, 'video') : join(__dirname, '..', 'video');
@@ -23,6 +24,7 @@ const REMOTION_ENTRY = join(VIDEO_DIR, 'src', 'index.ts');
 const OUTPUT_DIR = join(__dirname, 'output');
 const UPLOADS_DIR = join(OUTPUT_DIR, 'uploads');
 const GENERATED_DIR = join(OUTPUT_DIR, 'generated');
+const JOB_STATE_DIR = join(OUTPUT_DIR, '.job-state');
 const MANIFEST_FILE = join(OUTPUT_DIR, 'videos.json');
 const AUDIO_OUTPUT_DIR = join(VIDEO_DIR, 'public', 'audio');
 const PORT = Number(process.env.PORT || process.env.DASHBOARD_PORT || 3002);
@@ -32,6 +34,7 @@ const GEMINI_MODEL = 'gemini-3.5-flash';
 await mkdir(OUTPUT_DIR, { recursive: true });
 await mkdir(UPLOADS_DIR, { recursive: true });
 await mkdir(GENERATED_DIR, { recursive: true });
+await mkdir(JOB_STATE_DIR, { recursive: true });
 await mkdir(AUDIO_OUTPUT_DIR, { recursive: true });
 
 // Setup Multer for audio & video uploads
@@ -111,6 +114,60 @@ const RENDER_CHROMIUM_OPTIONS =
 
 let bundlePromise = null;
 const jobs = new Map();
+const JOB_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function getJobStatePath(jobId) {
+  if (!JOB_ID_PATTERN.test(jobId)) return null;
+  return join(JOB_STATE_DIR, `${jobId}.json`);
+}
+
+function removeApiKey(body = {}) {
+  const { apiKey, ...safeBody } = body;
+  return safeBody;
+}
+
+async function persistJobState(jobId) {
+  const job = jobs.get(jobId);
+  const statePath = getJobStatePath(jobId);
+  if (!job?.resumeSupported || !statePath) return;
+
+  const state = {
+    id: job.id,
+    body: removeApiKey(job.body),
+    checkpoint: job.checkpoint || {},
+    status: job.status,
+    stage: job.stage,
+    message: job.status === 'error'
+      ? 'Story Mode job stopped. Continue from its last saved checkpoint.'
+      : job.message,
+    progress: job.progress,
+    error: null,
+    createdAt: job.createdAt,
+    updatedAt: new Date().toISOString(),
+    resumeSupported: true,
+  };
+  const tempPath = `${statePath}.${randomUUID()}.tmp`;
+  await writeFile(tempPath, JSON.stringify(state, null, 2), 'utf-8');
+  await rename(tempPath, statePath);
+}
+
+async function readPersistedJob(jobId) {
+  const statePath = getJobStatePath(jobId);
+  if (!statePath) return null;
+  try {
+    return JSON.parse(await readFile(statePath, 'utf-8'));
+  } catch (err) {
+    if (err.code === 'ENOENT') return null;
+    throw err;
+  }
+}
+
+async function checkpointJob(jobId, patch) {
+  const job = jobs.get(jobId);
+  if (!job?.resumeSupported) return;
+  job.checkpoint = { ...(job.checkpoint || {}), ...patch };
+  await persistJobState(jobId);
+}
 
 function getBundleLocation(onProgress) {
   if (fs.existsSync(join(PREBUILT_BUNDLE_DIR, 'index.html'))) {
@@ -256,7 +313,10 @@ function updateJob(jobId, patch) {
 /**
  * Main Job Execution Runner
  */
-async function runVideoJob(jobId, body) {
+async function runVideoJob(jobId, body, savedCheckpoint = null) {
+  const job = jobs.get(jobId);
+  if (job) job.running = true;
+  const checkpoint = savedCheckpoint || job?.checkpoint || {};
   const {
     mode = 'prompt',
     templateStyle = 'motion-graphics',
@@ -283,15 +343,21 @@ async function runVideoJob(jobId, body) {
     const isLongform = mode === 'longform' || Number(targetDurationMinutes) > 2;
     const cpuCount = IS_CLOUD_LOW_MEM ? 1 : Math.max(2, Math.min(4, os.cpus().length));
 
+    if (resolvedStyle === 'story-mode' && includeAiVisuals === false) {
+      throw new Error('Story Mode requires generated scene media. Turn on “Generate Mixed Story Media” and try again.');
+    }
+
     updateJob(jobId, {
       status: 'running',
-      stage: 'planning',
-      message: 'AI Director: Reading prompt & understanding creative vision...',
-      progress: 6,
+      stage: checkpoint.phase || 'planning',
+      message: checkpoint.plan
+        ? 'Resuming from the saved story plan and completed assets...'
+        : 'AI Director: Reading prompt & understanding creative vision...',
+      progress: checkpoint.plan ? 12 : 6,
     });
 
     // 1. Understand prompt & extract pure voiceover script (NO instructions spoken!)
-    let plan = reviewedPlan;
+    let plan = checkpoint.plan || reviewedPlan;
     if (!plan || !plan.voiceoverScript) {
       plan = await directVideoPrompt({
         apiKey: apiKey.trim(),
@@ -303,6 +369,15 @@ async function runVideoJob(jobId, body) {
         aspectRatio: resolvedRatio,
       });
     }
+    if (resolvedStyle === 'story-mode') {
+      plan.voiceoverScript = plan.voiceoverScript || plan.subtitles || '';
+      plan.subtitles = plan.voiceoverScript;
+      plan = prepareStoryPlan(plan);
+      if (!Array.isArray(plan.scenes) || plan.scenes.length === 0) {
+        throw new Error('Story Mode did not produce any scenes to generate.');
+      }
+    }
+    await checkpointJob(jobId, { phase: 'media', plan });
 
     const chosenVoice = voice || plan.suggestedVoice || 'Charon';
     const chosenStyle = voiceStyle || plan.suggestedTone || 'storytelling and narrative';
@@ -312,17 +387,21 @@ async function runVideoJob(jobId, body) {
       updateJob(jobId, {
         stage: 'artwork',
         message: resolvedStyle === 'story-mode'
-          ? 'Generating consistent 3D Story Mode scenes & characters...'
+          ? 'Building story beats and their selected image, video & animation media...'
           : 'Generating bespoke editorial images & characters...',
         progress: 12,
       });
-      await populatePlanMediaAssets({
+      const { stats: mediaStats } = await populatePlanMediaAssets({
         apiKey: apiKey.trim(),
         plan,
         outputDir: join(GENERATED_DIR, jobId),
         baseUrl: `http://127.0.0.1:${PORT}/generated/${jobId}`,
         aspectRatio: resolvedRatio,
+        durationSeconds: isLongform
+          ? Number(targetDurationMinutes) * 60
+          : Number(durationSeconds) || 15,
         templateStyle: resolvedStyle,
+        onAssetComplete: () => checkpointJob(jobId, { phase: 'media', plan }),
         onProgress: ({ completed, total, message }) => {
           updateJob(jobId, {
             stage: 'artwork',
@@ -331,6 +410,40 @@ async function runVideoJob(jobId, body) {
           });
         },
       });
+      if (resolvedStyle === 'story-mode') {
+        const unresolvedScenes = getUnresolvedStorySceneNumbers(plan.scenes);
+        const requiredMovingClips = mediaStats.totalVideoTargets > 0
+          ? Math.ceil(mediaStats.totalVideoTargets / 2)
+          : 0;
+        const insufficientMovingClips =
+          mediaStats.videosGenerated < requiredMovingClips;
+        if (unresolvedScenes.length > 0 || insufficientMovingClips) {
+          const sceneIssue = unresolvedScenes.length > 0
+            ? `No generated image or video was available for scene(s) ${unresolvedScenes.join(', ')}.`
+            : `Only ${mediaStats.videosGenerated} of ${mediaStats.totalVideoTargets} requested video/animation clips were generated; at least ${requiredMovingClips} are needed.`;
+          const providerIssue = mediaStats.errors[0]
+            ? ` Provider response: ${mediaStats.errors[0].slice(0, 240)}`
+            : ' Check that your Gemini account has image and video generation quota enabled.';
+          throw new Error(
+            `Story Mode stopped before rendering instead of substituting placeholder artwork. ${sceneIssue}${insufficientMovingClips ? ' The result would otherwise be mostly still frames.' : ''}${providerIssue}`
+          );
+        }
+      }
+      await checkpointJob(jobId, { phase: 'voiceover', plan });
+      if (
+        resolvedStyle === 'story-mode' &&
+        (mediaStats.totalVideoTargets > 0 || mediaStats.errors.length > 0)
+      ) {
+        const message = mediaStats.totalVideoTargets > 0
+          ? mediaStats.videosGenerated === mediaStats.totalVideoTargets
+            ? `Generated ${mediaStats.videosGenerated} selected video/animation clips and ${mediaStats.imagesGenerated} images.`
+            : `Generated ${mediaStats.videosGenerated}/${mediaStats.totalVideoTargets} selected clips; missing clips will use scene keyframes.`
+          : `Generated ${mediaStats.imagesGenerated} story images.`;
+        const issueSummary = mediaStats.errors.length > 0
+          ? ` ${mediaStats.errors.length} media issue(s); first: ${mediaStats.errors[0].slice(0, 180)}`
+          : '';
+        updateJob(jobId, { stage: 'artwork', message: `${message}${issueSummary}`, progress: 24 });
+      }
     }
 
     // Fast bundle check (already pre-warmed, takes 0ms)
@@ -350,10 +463,12 @@ async function runVideoJob(jobId, body) {
       const chapters = plan.chapters;
       const totalChapters = chapters.length;
       const chapterVideos = [];
+      let chapterProgress = checkpoint.chapterProgress || {};
 
       for (let i = 0; i < totalChapters; i++) {
         const chapter = chapters[i];
         const chapterNum = i + 1;
+        const savedChapter = chapterProgress[chapterNum] || {};
         const baseProgress = 15 + Math.round((i / totalChapters) * 75);
 
         updateJob(jobId, {
@@ -364,24 +479,45 @@ async function runVideoJob(jobId, body) {
 
         const voiceoverFilename = `tts-${jobId}-ch${chapterNum}.wav`;
         const voiceoverPath = join(AUDIO_OUTPUT_DIR, voiceoverFilename);
-        let finalVoiceoverPath = null;
+        let finalVoiceoverPath =
+          savedChapter.voiceoverPath && fs.existsSync(savedChapter.voiceoverPath)
+            ? savedChapter.voiceoverPath
+            : fs.existsSync(voiceoverPath)
+              ? voiceoverPath
+              : null;
 
-        try {
-          await generateVoiceover({
-            apiKey: apiKey.trim(),
-            text: chapter.narration,
-            voice: chosenVoice,
-            style: chosenStyle,
-            outputPath: voiceoverPath,
-          });
-          finalVoiceoverPath = voiceoverPath;
-        } catch (ttsErr) {
-          console.warn(`TTS for chapter ${chapterNum} error:`, ttsErr.message);
+        if (!finalVoiceoverPath) {
+          try {
+            await generateVoiceover({
+              apiKey: apiKey.trim(),
+              text: chapter.narration,
+              voice: chosenVoice,
+              style: chosenStyle,
+              outputPath: voiceoverPath,
+            });
+            finalVoiceoverPath = voiceoverPath;
+          } catch (ttsErr) {
+            if (resolvedStyle === 'story-mode') {
+              throw new Error(`Story Mode narration generation failed for chapter ${chapterNum}: ${ttsErr.message}`);
+            }
+            console.warn(`TTS for chapter ${chapterNum} error:`, ttsErr.message);
+          }
         }
 
-        const chapterDuration = finalVoiceoverPath
-          ? Math.max(8, getAudioDuration(finalVoiceoverPath))
-          : Math.max(10, Math.ceil((chapter.narration.split(/\s+/).length / 150) * 60));
+        const chapterDuration = Number(savedChapter.duration) > 0
+          ? Number(savedChapter.duration)
+          : finalVoiceoverPath
+            ? Math.max(8, getAudioDuration(finalVoiceoverPath))
+            : Math.max(10, Math.ceil((chapter.narration.split(/\s+/).length / 150) * 60));
+        chapterProgress = {
+          ...chapterProgress,
+          [chapterNum]: {
+            ...savedChapter,
+            voiceoverPath: finalVoiceoverPath,
+            duration: chapterDuration,
+          },
+        };
+        await checkpointJob(jobId, { phase: 'chapter', plan, chapterProgress });
 
         const chapterProps = {
           aspectRatio: resolvedRatio,
@@ -422,39 +558,66 @@ async function runVideoJob(jobId, body) {
 
         const rawChapterLocation = join(OUTPUT_DIR, `raw-${jobId}-ch${chapterNum}.mp4`);
         const finalChapterLocation = join(OUTPUT_DIR, `ch-${jobId}-ch${chapterNum}.mp4`);
+        const savedChapterProgress = chapterProgress[chapterNum] || {};
+        const rawRenderComplete =
+          savedChapterProgress.rawRenderComplete && fs.existsSync(rawChapterLocation);
 
-        updateJob(jobId, {
-          stage: `render-ch-${chapterNum}`,
-          message: `Chapter ${chapterNum}/${totalChapters}: Rendering visuals (${chapterDuration}s)...`,
-          progress: baseProgress + 4,
-        });
+        if (!rawRenderComplete) {
+          updateJob(jobId, {
+            stage: `render-ch-${chapterNum}`,
+            message: `Chapter ${chapterNum}/${totalChapters}: Rendering visuals (${chapterDuration}s)...`,
+            progress: baseProgress + 4,
+          });
 
-        await renderMedia({
-          composition,
-          serveUrl,
-          codec: 'h264',
-          imageFormat: 'jpeg',
-          jpegQuality: 80,
-          concurrency: cpuCount,
-          scale: quality === 'fast' ? (IS_CLOUD_LOW_MEM ? 0.67 : 0.75) : 1,
-          outputLocation: rawChapterLocation,
-          inputProps: chapterProps,
-          ...(RENDER_CHROMIUM_OPTIONS ? { chromiumOptions: RENDER_CHROMIUM_OPTIONS } : {}),
-        });
-
-        let chapterBgAudio = uploadedAudioPath || null;
-        if (!chapterBgAudio) {
-          const matched = matchAudioTrack(prompt, plan.soundDesign);
-          chapterBgAudio = matched.filePath;
+          await renderMedia({
+            composition,
+            serveUrl,
+            codec: 'h264',
+            imageFormat: 'jpeg',
+            jpegQuality: 80,
+            concurrency: cpuCount,
+            scale: quality === 'fast' ? (IS_CLOUD_LOW_MEM ? 0.67 : 0.75) : 1,
+            outputLocation: rawChapterLocation,
+            inputProps: chapterProps,
+            ...(RENDER_CHROMIUM_OPTIONS ? { chromiumOptions: RENDER_CHROMIUM_OPTIONS } : {}),
+          });
+          chapterProgress = {
+            ...chapterProgress,
+            [chapterNum]: {
+              ...savedChapterProgress,
+              rawRenderComplete: true,
+              muxComplete: false,
+            },
+          };
+          await checkpointJob(jobId, { phase: 'chapter', plan, chapterProgress });
         }
 
-        muxVideoWithAudio({
-          videoPath: rawChapterLocation,
-          voiceoverPath: finalVoiceoverPath,
-          bgMusicPath: chapterBgAudio,
-          outputPath: finalChapterLocation,
-          bgMusicVolume: Number(bgMusicVolume) || 0.2,
-        });
+        const currentChapterProgress = chapterProgress[chapterNum] || {};
+        const muxComplete =
+          currentChapterProgress.muxComplete && fs.existsSync(finalChapterLocation);
+        if (!muxComplete) {
+          let chapterBgAudio = uploadedAudioPath || null;
+          if (!chapterBgAudio) {
+            const matched = matchAudioTrack(prompt, plan.soundDesign);
+            chapterBgAudio = matched.filePath;
+          }
+
+          muxVideoWithAudio({
+            videoPath: rawChapterLocation,
+            voiceoverPath: finalVoiceoverPath,
+            bgMusicPath: chapterBgAudio,
+            outputPath: finalChapterLocation,
+            bgMusicVolume: Number(bgMusicVolume) || 0.2,
+          });
+          chapterProgress = {
+            ...chapterProgress,
+            [chapterNum]: {
+              ...currentChapterProgress,
+              muxComplete: true,
+            },
+          };
+          await checkpointJob(jobId, { phase: 'chapter', plan, chapterProgress });
+        }
 
         chapterVideos.push(finalChapterLocation);
       }
@@ -465,17 +628,20 @@ async function runVideoJob(jobId, body) {
         progress: 94,
       });
 
-      const finalId = randomUUID();
+      const finalId = resolvedStyle === 'story-mode' ? jobId : randomUUID();
       const finalFilename = `longform-${finalId}.mp4`;
       const finalOutputLocation = join(OUTPUT_DIR, finalFilename);
 
-      const concatListContent = chapterVideos.map((p) => `file '${p.replace(/\\/g, '/')}'`).join('\n');
-      const concatListPath = join(OUTPUT_DIR, `concat-${jobId}.txt`);
-      await writeFile(concatListPath, concatListContent, 'utf-8');
+      if (!(checkpoint.longformVideoComplete && fs.existsSync(finalOutputLocation))) {
+        const concatListContent = chapterVideos.map((p) => `file '${p.replace(/\\/g, '/')}'`).join('\n');
+        const concatListPath = join(OUTPUT_DIR, `concat-${jobId}.txt`);
+        await writeFile(concatListPath, concatListContent, 'utf-8');
 
-      execSync(`ffmpeg -y -f concat -safe 0 -i "${concatListPath}" -c copy "${finalOutputLocation}"`, {
-        stdio: 'pipe',
-      });
+        execSync(`ffmpeg -y -f concat -safe 0 -i "${concatListPath}" -c copy "${finalOutputLocation}"`, {
+          stdio: 'pipe',
+        });
+        await checkpointJob(jobId, { phase: 'manifest', plan, longformVideoComplete: true });
+      }
 
       const totalDuration = getAudioDuration(finalOutputLocation);
 
@@ -507,6 +673,7 @@ async function runVideoJob(jobId, body) {
         progress: 100,
         video: videoRecord,
       });
+      await persistJobState(jobId);
       return;
     }
 
@@ -521,25 +688,42 @@ async function runVideoJob(jobId, body) {
 
     const voiceoverFilename = `voiceover-${jobId}.wav`;
     const voiceoverPath = join(AUDIO_OUTPUT_DIR, voiceoverFilename);
-    let finalVoiceoverPath = null;
+    let finalVoiceoverPath =
+      checkpoint.voiceoverPath && fs.existsSync(checkpoint.voiceoverPath)
+        ? checkpoint.voiceoverPath
+        : fs.existsSync(voiceoverPath)
+          ? voiceoverPath
+          : null;
 
-    try {
-      await generateVoiceover({
-        apiKey: apiKey.trim(),
-        text: plan.voiceoverScript,
-        voice: chosenVoice,
-        style: chosenStyle,
-        outputPath: voiceoverPath,
-      });
-      finalVoiceoverPath = voiceoverPath;
-    } catch (ttsErr) {
-      console.warn('Voiceover generation note:', ttsErr.message);
+    if (!finalVoiceoverPath) {
+      try {
+        await generateVoiceover({
+          apiKey: apiKey.trim(),
+          text: plan.voiceoverScript,
+          voice: chosenVoice,
+          style: chosenStyle,
+          outputPath: voiceoverPath,
+        });
+        finalVoiceoverPath = voiceoverPath;
+      } catch (ttsErr) {
+        if (resolvedStyle === 'story-mode') {
+          throw new Error(`Story Mode narration generation failed: ${ttsErr.message}`);
+        }
+        console.warn('Voiceover generation note:', ttsErr.message);
+      }
     }
 
     // Actual duration is governed by voiceover length
-    const calculatedDuration = finalVoiceoverPath
-      ? Math.max(6, getAudioDuration(finalVoiceoverPath))
-      : Number(durationSeconds) || 15;
+    const calculatedDuration = checkpoint.calculatedDuration ||
+      (finalVoiceoverPath
+        ? Math.max(6, getAudioDuration(finalVoiceoverPath))
+        : Number(durationSeconds) || 15);
+    await checkpointJob(jobId, {
+      phase: 'render',
+      plan,
+      voiceoverPath: finalVoiceoverPath,
+      calculatedDuration,
+    });
 
     updateJob(jobId, {
       stage: 'composing',
@@ -573,40 +757,56 @@ async function runVideoJob(jobId, body) {
       ...(RENDER_CHROMIUM_OPTIONS ? { chromiumOptions: RENDER_CHROMIUM_OPTIONS } : {}),
     });
 
-    const id = randomUUID();
+    const id = resolvedStyle === 'story-mode' ? jobId : randomUUID();
     const rawFilename = `${id}-raw.mp4`;
     const finalFilename = `${id}.mp4`;
     const rawOutputLocation = join(OUTPUT_DIR, rawFilename);
     const finalOutputLocation = join(OUTPUT_DIR, finalFilename);
 
-    let lastSent = 0;
-    await renderMedia({
-      composition,
-      serveUrl,
-      codec: 'h264',
-      imageFormat: 'jpeg',
-      jpegQuality: 80,
-      concurrency: cpuCount,
-      scale: quality === 'fast' ? (IS_CLOUD_LOW_MEM ? 0.67 : 0.75) : 1,
-      outputLocation: rawOutputLocation,
-      inputProps: finalCanvasProps,
-      ...(RENDER_CHROMIUM_OPTIONS ? { chromiumOptions: RENDER_CHROMIUM_OPTIONS } : {}),
-      onProgress: ({ progress, renderedFrames }) => {
-        const now = Date.now();
-        if (now - lastSent < 200 && progress < 1) return;
-        lastSent = now;
-        const pct = 38 + Math.round(progress * 52);
-        updateJob(jobId, {
-          stage: 'rendering',
-          message: `Rendering frames (${renderedFrames}/${composition.durationInFrames}) · ${Math.round(progress * 100)}%`,
-          progress: pct,
-        });
-      },
-    });
+    const rawRenderComplete =
+      resolvedStyle === 'story-mode' &&
+      checkpoint.rawRenderComplete &&
+      fs.existsSync(rawOutputLocation);
+    if (!rawRenderComplete) {
+      let lastSent = 0;
+      await renderMedia({
+        composition,
+        serveUrl,
+        codec: 'h264',
+        imageFormat: 'jpeg',
+        jpegQuality: 80,
+        concurrency: cpuCount,
+        scale: quality === 'fast' ? (IS_CLOUD_LOW_MEM ? 0.67 : 0.75) : 1,
+        outputLocation: rawOutputLocation,
+        inputProps: finalCanvasProps,
+        ...(RENDER_CHROMIUM_OPTIONS ? { chromiumOptions: RENDER_CHROMIUM_OPTIONS } : {}),
+        onProgress: ({ progress, renderedFrames }) => {
+          const now = Date.now();
+          if (now - lastSent < 200 && progress < 1) return;
+          lastSent = now;
+          const pct = 38 + Math.round(progress * 52);
+          updateJob(jobId, {
+            stage: 'rendering',
+            message: `Rendering frames (${renderedFrames}/${composition.durationInFrames}) · ${Math.round(progress * 100)}%`,
+            progress: pct,
+          });
+        },
+      });
+      await checkpointJob(jobId, {
+        phase: 'mux',
+        plan,
+        voiceoverPath: finalVoiceoverPath,
+        calculatedDuration,
+        rawRenderComplete: true,
+        rawOutputLocation,
+      });
+    }
 
     updateJob(jobId, {
       stage: 'audio-mux',
-      message: 'Muxing speech track + background music with ducking...',
+      message: rawRenderComplete
+        ? 'Resuming from completed render: muxing speech track + background music...'
+        : 'Muxing speech track + background music with ducking...',
       progress: 92,
     });
 
@@ -672,14 +872,33 @@ async function runVideoJob(jobId, body) {
       progress: 100,
       video: videoRecord,
     });
+    await persistJobState(jobId);
   } catch (err) {
     console.error('❌ Video generation error:', err);
+    const failedJob = jobs.get(jobId);
+    if (failedJob) failedJob.running = false;
     updateJob(jobId, {
       status: 'error',
       stage: 'error',
       message: err.message || 'Failed to generate video',
       error: err.stack || err.message || 'Failed to generate video',
     });
+    try {
+      await persistJobState(jobId);
+    } catch (checkpointErr) {
+      console.error('Failed to persist resumable Story Mode job:', checkpointErr);
+      updateJob(jobId, {
+        message: `${err.message || 'Video generation failed'} Checkpoint save also failed: ${checkpointErr.message}`,
+      });
+    }
+  } finally {
+    const job = jobs.get(jobId);
+    if (job) job.running = false;
+    try {
+      await persistJobState(jobId);
+    } catch (checkpointErr) {
+      console.error('Failed to persist final Story Mode job state:', checkpointErr);
+    }
   }
 }
 
@@ -894,8 +1113,9 @@ app.get('/api/videos', async (req, res) => {
   res.json({ videos });
 });
 
-app.post('/api/generate-video', (req, res) => {
-  const { apiKey, prompt } = req.body || {};
+app.post('/api/generate-video', async (req, res) => {
+  const requestBody = req.body || {};
+  const { apiKey, prompt } = requestBody;
 
   if (!apiKey || !apiKey.trim()) {
     return res.status(400).json({ error: 'Please enter and verify your Gemini API key first.' });
@@ -904,7 +1124,20 @@ app.post('/api/generate-video', (req, res) => {
     return res.status(400).json({ error: 'Please describe the video or prompt.' });
   }
 
-  const jobId = randomUUID();
+  const requestedJobId = typeof requestBody.jobId === 'string' ? requestBody.jobId : '';
+  const jobId = JOB_ID_PATTERN.test(requestedJobId) ? requestedJobId : randomUUID();
+  if (jobs.has(jobId)) return res.json({ jobId });
+  try {
+    if (await readPersistedJob(jobId)) {
+      return res.status(409).json({ error: 'This Story Mode job already exists. Continue it from its saved checkpoint.' });
+    }
+  } catch (err) {
+    return res.status(500).json({ error: `Could not check the saved job checkpoint: ${err.message}` });
+  }
+
+  const resumeSupported =
+    requestBody.templateStyle === 'story-mode' ||
+    requestBody.reviewedPlan?.templateStyle === 'story-mode';
   jobs.set(jobId, {
     id: jobId,
     status: 'queued',
@@ -914,10 +1147,81 @@ app.post('/api/generate-video', (req, res) => {
     video: null,
     error: null,
     clients: new Set(),
+    running: true,
+    resumeSupported,
+    body: removeApiKey(requestBody),
+    checkpoint: { phase: 'planning' },
+    createdAt: new Date().toISOString(),
   });
 
-  runVideoJob(jobId, req.body);
+  try {
+    await persistJobState(jobId);
+  } catch (err) {
+    jobs.delete(jobId);
+    return res.status(500).json({ error: `Could not save Story Mode resume state: ${err.message}` });
+  }
+
+  runVideoJob(jobId, requestBody);
   res.json({ jobId });
+});
+
+app.post('/api/jobs/:id/continue', async (req, res) => {
+  const jobId = req.params.id;
+  const { apiKey } = req.body || {};
+  if (!apiKey || !apiKey.trim()) {
+    return res.status(400).json({ error: 'Enter your Gemini API key to continue the saved job.' });
+  }
+
+  let job = jobs.get(jobId);
+  if (!job) {
+    let savedState;
+    try {
+      savedState = await readPersistedJob(jobId);
+    } catch (err) {
+      return res.status(500).json({ error: `Could not read the saved job checkpoint: ${err.message}` });
+    }
+    if (!savedState) return res.status(404).json({ error: 'No saved job checkpoint was found.' });
+    const interrupted = savedState.status === 'running' || savedState.status === 'queued';
+    job = {
+      ...savedState,
+      status: interrupted ? 'error' : savedState.status,
+      stage: interrupted ? 'interrupted' : savedState.stage,
+      message: interrupted ? 'The server stopped during this job. Continue from its last checkpoint.' : savedState.message,
+      error: interrupted ? 'Job interrupted before completion.' : savedState.error,
+      clients: new Set(),
+      running: false,
+      body: removeApiKey(savedState.body),
+      resumeSupported: savedState.resumeSupported === true,
+    };
+    jobs.set(jobId, job);
+  }
+
+  if (!job.resumeSupported) {
+    return res.status(400).json({ error: 'Continue is currently available for Story Mode jobs.' });
+  }
+  if (job.status === 'done') {
+    return res.status(409).json({ error: 'This job has already completed.' });
+  }
+  if (job.running || job.status === 'running') {
+    return res.json({ jobId, alreadyRunning: true });
+  }
+
+  job.status = 'running';
+  job.stage = job.checkpoint?.phase || 'planning';
+  job.message = 'Continuing Story Mode from the last saved checkpoint...';
+  job.error = null;
+  job.running = true;
+  try {
+    await persistJobState(jobId);
+  } catch (err) {
+    job.status = 'error';
+    job.running = false;
+    job.error = err.message;
+    return res.status(500).json({ error: `Could not update the saved job checkpoint: ${err.message}` });
+  }
+
+  runVideoJob(jobId, { ...job.body, apiKey }, job.checkpoint);
+  res.json({ jobId, alreadyRunning: false });
 });
 
 app.get('/api/jobs/:id/stream', (req, res) => {

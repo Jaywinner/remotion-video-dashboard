@@ -1,5 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
 import { matchAudioTrack } from './audioLibrary.js';
+import { prepareStoryPlan } from './storyMode.js';
 
 const DIRECTOR_MODEL = 'gemini-3.8-flash';
 const FALLBACK_MODEL = 'gemini-3.5-flash';
@@ -90,45 +91,54 @@ RETURN ONLY VALID JSON:
 }
 
 function buildStoryModeInstruction() {
-  return `You are a Pixar / Disney-caliber short-film writer, storyboard artist, and cinematography director.
+  return `You are a story-first animated-series writer, storyboard artist, character designer, and editor.
 
 SELECTED TEMPLATE: "story-mode"
-Style Reference: Emotional, character-driven 3D animated vertical/widescreen short films (9:16 Reels / YouTube Shorts aesthetic), telling a vivid visual story with recurring consistent characters across scenes, soft volumetric lighting, close-up emotion cuts, and warm conversational narration.
+Create a complete visual story for vertical or widescreen video. Default to an original 2D animated-series treatment: bold expressive linework, flat cel colors, distinctive silhouettes, readable facial acting, cinematic shot/reverse-shot coverage, and detailed painted environments. A story may use a recurring original cast, meaningful props, and locations. Never reproduce or name characters, designs, scenes, or distinctive elements from an existing show or film.
+If the user's concept names an existing show or recognizable character, preserve only the broad non-identifying premise and invent an original cast, setting, and plot details.
 
 STRICT RULES:
 1. STORY & SPOKEN NARRATION:
-   - Transform the user's prompt into an emotional, tightly paced short story script.
-   - Keep "voiceoverScript" pure, evocative spoken dialogue/narration — NEVER include camera directions or visual instructions inside the spoken words!
+   - Turn the concept into a concise story with a clear opening, progression, turning point, and payoff.
+   - Keep "voiceoverScript" as spoken words only. Divide it into exact, consecutive "narrationCue" segments across the scenes; do not paraphrase, skip, or repeat words.
+   - Write dialogue or narration that gives characters a reason to react, move, and interact; avoid generic narration that could fit any story.
 
-2. CHARACTER & ART BIBLE (characterBible):
-   - Lock the art aesthetic in "characterBible.artStyle" (default: "Pixar and Disney 3D animated short film aesthetic, soft volumetric lighting, rich textures, expressive facial animation, shallow depth of field").
-   - Define 1 to 3 consistent recurring "characters" ({ name, role, visualDescription }) with VERY specific, repeatable clothing, hair, age, and distinctive features so image generation preserves the exact same characters across every scene!
+2. VISUAL DIRECTION:
+   - Set "visualDirection.artStyle", "visualDirection.colorPalette", and 2 to 5 "visualDirection.recurringMotifs" that make the whole film feel connected.
+   - For character-driven stories, create 1 to 4 distinct original recurring characters. Give each a stable name, id, facial/hair/clothing details, silhouette, and personality cues in "visualDescription". These details will be used to create private model-sheet references for consistency; the sheets are references, not shots in the finished film.
+   - Add each scene's participating cast by name in "characters". Do not put a character in every scene if the beat is better told through a location, object, or reaction shot.
 
-3. CONTINUOUS VISUAL STORYBOARD (5 to 8 Cinematic Story Beats):
+3. STORYBOARD AND MEDIA CHOICE (5 to 8 sequential scenes):
+   - Every scene must move the story forward with a distinct event, character choice, reaction, reveal, or consequence. Include establishing views, two-shots, over-the-shoulder dialogue, expressive reaction close-ups, and action coverage; vary shot size and angle with intent.
+   - Choose "mediaType" independently for each scene: "image" for a deliberate held beat; "video" for continuous character/action performance; "animation" for visibly animated 2D acting or designed movement. For character-led stories, aim for moving media in most beats and reserve stills for purposeful pauses or establishing images.
+   - Every scene needs a unique "imagePrompt" keyframe. For "video" and "animation", also provide a concrete "motionPrompt" with character gestures, facial reactions, body movement, and camera motion; for "animation", provide an "animationStyle".
+   - Stage characters inside story events and environments. Close-ups and reaction shots are useful when motivated, but do not make a run of isolated portraits or a talking-avatar slideshow.
+   - Keep each recurring character's appearance stable from beat to beat; describe the exact shot, cast, acting beat, and background in every image prompt.
    Every scene MUST have:
    - "layout": "story-frame"
-   - "narrationCue": The short line/moment of narration happening over this visual shot.
-   - "sceneDescription": Detailed cinematographer breakdown (framing, expression, lighting).
-   - "imagePrompt": Explicit 3D Pixar-style visual scene prompt naming the exact characters + wardrobe + action + shot type (Close-up / Wide Shot / Over-the-Shoulder) + lighting atmosphere! (NEVER mention embedded text/captions inside the imagePrompt!)
+   - "characters": [] (names of recurring characters visible in this scene)
+   - "narrationCue": An exact consecutive excerpt from "voiceoverScript" spoken during this scene.
+   - "mediaType": "image" | "video" | "animation"
+   - "sceneDescription": The event, setting, composition, and visual transition into the next beat.
+   - "imagePrompt": Specific image-generation prompt for the scene, shot size, cast, facial expression, action, environment, and visual style. No text or captions inside the image.
+   - "motionPrompt": For moving scenes, describe visible character acting and camera movement. Do not rely on blinking or breathing alone.
    - "decorations.cameraMotion": Rotate smoothly across "slow-zoom-in" | "slow-zoom-out" | "pan-left" | "pan-right" | "gentle-drift".
    - "transition": Seamless film transitions ("cross-dissolve" | "zoom-through" | "fade-black" | "slide-push-left", durationFrames: 14).
-   - "canvas": { mode: "story-cinema", background: "#050609", textColor: "#ffffff", accentColor: "#fde047", backdropArtwork: "<fallback artworkKey>" }
+   - "canvas": { mode: "story-cinema", background: "#050609", textColor: "#ffffff", accentColor: "<accent>", backdropArtwork: "<fallback artworkKey>" }
    - "elements": [] (clean full-bleed film imagery, no boxes or clutter!)
 
 RETURN ONLY VALID JSON:
 {
   "templateStyle": "story-mode",
   "title": "<Evocative Short Film Title>",
-  "characterBible": {
-    "artStyle": "Pixar and Disney 3D animated short film aesthetic, soft volumetric cinematic lighting, expressive eyes and faces, warm tactile textures, shallow depth of field",
-    "characters": [
-      {
-        "name": "Character Name",
-        "role": "Protagonist / Companion",
-        "visualDescription": "Detailed appearance, exact hair color/style, clothing details, accessories"
-      }
-    ]
+  "visualDirection": {
+    "artStyle": "Original 2D animation with expressive linework, cel colors, distinctive silhouettes, and cinematic backgrounds",
+    "colorPalette": ["<Hex>", "<Hex>", "<Hex>"],
+    "recurringMotifs": ["<Visual motif>", "<Story object or location>"]
   },
+  "recurringCharacters": [
+    { "id": "<stable-id>", "name": "<Original character name>", "visualDescription": "<Stable face, hair, clothing, silhouette, and personality cues>" }
+  ],
   "visualStoryboard": "<Narrative visual progression across the film's opening, time passage/conflicts, and emotional ending>",
   "voiceoverScript": "<Evocative spoken narration or character dialogue only>",
   "subtitles": "<Same spoken narration text>",
@@ -145,13 +155,16 @@ RETURN ONLY VALID JSON:
   "colorPalette": ["#fde047", "#f59e0b", "#38bdf8"],
   "scenes": [
     {
-      "durationRatio": 1,
       "layout": "story-frame",
-      "narrationCue": "<Line spoken during this shot>",
-      "sceneDescription": "<Shot description & camera movement>",
-      "imagePrompt": "<Full 3D Pixar-style visual shot description mentioning characters cleanly>",
+      "characters": ["<Character name>"],
+      "narrationCue": "<Exact consecutive voiceover excerpt>",
+      "mediaType": "image",
+      "sceneDescription": "<Story event, place, and composition>",
+      "imagePrompt": "<Specific image prompt for this story beat>",
+      "motionPrompt": "<Only for video or animation: visible action and camera move>",
+      "animationStyle": "<Only for animation: visual animation treatment>",
       "transition": { "type": "cross-dissolve", "durationFrames": 14 },
-      "canvas": { "mode": "story-cinema", "background": "#050609", "textColor": "#ffffff", "accentColor": "#fde047", "backdropArtwork": "character-story" },
+      "canvas": { "mode": "story-cinema", "background": "#050609", "textColor": "#ffffff", "accentColor": "#fde047", "backdropArtwork": "abstract-waves" },
       "decorations": { "cameraMotion": "slow-zoom-in" },
       "elements": []
     }
@@ -180,7 +193,7 @@ export async function directVideoPrompt({
 
   const promptInput =
     resolvedStyle === 'story-mode'
-      ? `Target Template: STORY MODE (${resolvedRatio}, ~${isLongform ? targetDurationMinutes + 'm' : durationSeconds + 's'}).\nUser Story Concept:\n"""${prompt}"""\nAuthor the characterBible, pure spoken story script, and 5 to 8 sequential 3D Pixar-style story scenes with detailed imagePrompts.`
+      ? `Target Template: STORY MODE (${resolvedRatio}, ~${isLongform ? targetDurationMinutes + 'm' : durationSeconds + 's'}).\nUser Story Concept:\n"""${prompt}"""\nAuthor the voiceover, visualDirection, a small consistent original cast when useful, and 5 to 8 sequential scenes. Use image/video/animation choices that fit each beat, favor moving character performances for dialogue/action scenes, and make narrationCue segments cover the voiceover in order.`
       : isLongform
       ? `Target Template: MOTION GRAPHICS (${resolvedRatio}, ~${targetDurationMinutes} minutes).\nUser Direction:\n"""${prompt}"""\nAuthor a multi-chapter documentary script and dynamic high-contrast motion-graphics scenes with bespoke imagePrompts and transitions.`
       : `Target Template: MOTION GRAPHICS (${resolvedRatio}, ~${durationSeconds} seconds).\nUser Direction:\n"""${prompt}"""\nAuthor 4 to 7 bespoke high-contrast motion-graphics cuts with geometric wipe/chevron transitions, characters/images where impactful, and pure spoken script.`;
@@ -218,6 +231,9 @@ export async function directVideoPrompt({
     const parsed = JSON.parse(cleaned);
     parsed.templateStyle = resolvedStyle;
     parsed.aspectRatio = resolvedRatio;
+    if (resolvedStyle === 'story-mode' && (!Array.isArray(parsed.scenes) || parsed.scenes.length === 0)) {
+      throw new Error('Story Mode plan did not include any scenes');
+    }
     if (parsed.voiceoverScript) {
       parsed.voiceoverScript = cleanScriptString(parsed.voiceoverScript);
     }
@@ -229,10 +245,11 @@ export async function directVideoPrompt({
     }
 
     parsed.soundDesign.matchedTrack = matchAudioTrack(prompt, parsed.soundDesign);
-    return parsed;
+    return resolvedStyle === 'story-mode' ? prepareStoryPlan(parsed) : parsed;
   } catch (err) {
     console.warn('AI Director API call or parse failed, using dynamic fallback plan:', err.message);
-    return createFallbackDirectorPlan(prompt, durationSeconds, resolvedStyle, resolvedRatio);
+    const fallbackPlan = createFallbackDirectorPlan(prompt, durationSeconds, resolvedStyle, resolvedRatio);
+    return resolvedStyle === 'story-mode' ? prepareStoryPlan(fallbackPlan) : fallbackPlan;
   }
 }
 
@@ -307,19 +324,26 @@ function createFallbackDirectorPlan(prompt, durationSeconds, templateStyle = 'mo
       templateStyle: 'story-mode',
       aspectRatio,
       title: shortTopic,
-      characterBible: {
-        artStyle: 'Pixar and Disney 3D animated short film aesthetic, volumetric cinematic lighting, expressive faces, shallow depth of field',
-        characters: [
-          {
-            name: 'Lead Character',
-            role: 'Protagonist',
-            visualDescription: 'Expressive 3D animated character with warm eyes, wearing cozy textured everyday clothing fitting the story setting',
-          },
-        ],
+      visualDirection: {
+        artStyle: 'Original 2D animated series look, bold expressive linework, flat cel colors, distinctive silhouettes, painterly backgrounds, and cinematic shot composition',
+        colorPalette: ['#fde047', '#f59e0b', '#38bdf8'],
+        recurringMotifs: ['a meaningful story object', 'warm light shifting toward twilight'],
       },
-      visualStoryboard: `A 5-beat 3D animated short story exploring "${shortTopic}" from quiet morning opening, evolving through tender character encounters and emotional close-up, to a warm twilight resolution.`,
+      visualStoryboard: `A five-beat cinematic animated short exploring "${shortTopic}": establish the world, show the protagonist taking action, introduce an obstacle, reveal an emotional turning point, and finish on a visible payoff.`,
       voiceoverScript: storyScript,
       subtitles: storyScript,
+      recurringCharacters: [
+        {
+          id: 'mara',
+          name: 'Mara',
+          visualDescription: 'A young adult with a short dark curly haircut, an ochre jacket, a cream shirt, and a compact, expressive silhouette; alert eyes and quick hand gestures.',
+        },
+        {
+          id: 'ren',
+          name: 'Ren',
+          visualDescription: 'A young adult with long braids tied back, a deep teal coat, and a tall relaxed silhouette; warm eyes and measured, reassuring gestures.',
+        },
+      ],
       suggestedVoice: 'Aoede',
       suggestedTone: 'storytelling and narrative',
       soundDesign,
@@ -329,44 +353,77 @@ function createFallbackDirectorPlan(prompt, durationSeconds, templateStyle = 'mo
         {
           durationRatio: 1,
           layout: 'story-frame',
-          narrationCue: 'Opening hook introducing the protagonist and world.',
-          sceneDescription: 'Wide establishing shot bathed in soft morning light as the story begins.',
-          imagePrompt: `Wide cinematic establishing shot illustrating: ${cleanPrompt}. Warm golden morning light streaming through window, Pixar 3D animated short film look`,
+          mediaType: 'image',
+          characters: [],
+          narrationCue: 'Opening hook introducing the story world.',
+          sceneDescription: 'Wide establishing view of the location and the story-significant object before Mara and Ren arrive.',
+          shotType: 'wide establishing shot',
+          imagePrompt: `Original 2D animated establishing shot for: ${cleanPrompt}. A story-significant object anchors a richly staged environment; hold an open area where Mara and Ren can enter in the next beat. Warm cinematic light.`,
+          motionPrompt: `Drift through the location toward the story-significant object as light and environmental details shift.`,
           transition: { type: 'cross-dissolve', durationFrames: 14 },
-          canvas: { mode: 'story-cinema', background: '#050609', textColor: '#ffffff', accentColor: '#fde047', backdropArtwork: 'character-story' },
+          canvas: { mode: 'story-cinema', background: '#050609', textColor: '#ffffff', accentColor: '#fde047', backdropArtwork: 'abstract-waves' },
           decorations: { cameraMotion: 'slow-zoom-in' },
           elements: [],
         },
         {
           durationRatio: 1,
           layout: 'story-frame',
+          mediaType: 'animation',
+          characters: ['Mara', 'Ren'],
           narrationCue: 'Developing moment showing daily life and subtle connection.',
-          sceneDescription: 'Medium shot with gentle lateral pan capturing character emotion.',
-          imagePrompt: `Medium emotional 3D animated scene continuing the story of: ${cleanPrompt}. Same protagonist in everyday setting, soft warm shadows`,
+          sceneDescription: 'Mara and Ren work together with the story-significant object, revealing their different personalities through gestures.',
+          shotType: 'medium two-shot',
+          imagePrompt: `Original 2D animated medium two-shot for: ${cleanPrompt}. Mara, a young adult with short dark curls and an ochre jacket, and Ren, a young adult with tied-back braids and a deep teal coat, work together with the meaningful object. Clear expressions, hands, and environment.`,
+          motionPrompt: `Mara reaches for the object; Ren reacts, gestures a better idea, and they work together. Use clear facial acting and a gentle camera track.`,
+          animationStyle: 'Expressive hand-drawn 2D acting, bold linework, and flat cel shading.',
           transition: { type: 'cross-dissolve', durationFrames: 14 },
-          canvas: { mode: 'story-cinema', background: '#0a0f1d', textColor: '#ffffff', accentColor: '#fde047', backdropArtwork: 'compass-journey' },
+          canvas: { mode: 'story-cinema', background: '#0a0f1d', textColor: '#ffffff', accentColor: '#fde047', backdropArtwork: 'abstract-waves' },
           decorations: { cameraMotion: 'pan-right' },
           elements: [],
         },
         {
           durationRatio: 1,
           layout: 'story-frame',
-          narrationCue: 'Quiet close-up reveal.',
-          sceneDescription: 'Intimate close-up portrait holding expressive eyes and warm rim light.',
-          imagePrompt: `Close-up emotional portrait of the protagonist from: ${cleanPrompt}, gentle smile, expressive eyes, warm rim lighting, Pixar 3D film still`,
-          transition: { type: 'zoom-through', durationFrames: 14 },
-          canvas: { mode: 'story-cinema', background: '#080b14', textColor: '#ffffff', accentColor: '#fde047', backdropArtwork: 'heart-community' },
-          decorations: { cameraMotion: 'slow-zoom-out' },
+          mediaType: 'video',
+          characters: ['Mara', 'Ren'],
+          narrationCue: 'The obstacle becomes impossible to ignore.',
+          sceneDescription: 'A sudden obstacle interrupts the work; Mara reacts sharply while Ren looks for another way forward.',
+          shotType: 'over-the-shoulder reaction shot',
+          imagePrompt: `Original 2D animated reaction shot for: ${cleanPrompt}. Over Mara's shoulder, show the object or plan going wrong in the environment and Ren reacting in the background. Strong readable expressions; do not make a portrait.`,
+          motionPrompt: `The object suddenly fails or changes; Mara recoils and Ren turns toward the consequence. Hold the reaction, then make a short pan to reveal what went wrong.`,
+          transition: { type: 'slide-push-left', durationFrames: 14 },
+          canvas: { mode: 'story-cinema', background: '#080b14', textColor: '#ffffff', accentColor: '#fde047', backdropArtwork: 'abstract-waves' },
+          decorations: { cameraMotion: 'pan-left' },
           elements: [],
         },
         {
           durationRatio: 1,
           layout: 'story-frame',
-          narrationCue: 'Warm closing resolution under evening light.',
-          sceneDescription: 'Closing shot glowing gently in twilight warmth.',
-          imagePrompt: `Peaceful twilight closing shot for: ${cleanPrompt}. Warm glowing lamp light, comforting conclusion, Pixar 3D animated short film cinematography`,
+          mediaType: 'animation',
+          characters: ['Mara', 'Ren'],
+          animationStyle: 'Stylized object transformation with hand-crafted, tactile movement',
+          narrationCue: 'A visual turning point begins to change what seemed impossible.',
+          sceneDescription: 'Mara and Ren find a new approach and begin a coordinated attempt to change the situation.',
+          shotType: 'dynamic medium shot',
+          imagePrompt: `Original 2D animated turning-point frame for: ${cleanPrompt}. Mara and Ren share a quick look, then commit to a new idea beside the story object. Strong silhouettes, expressive faces, purposeful environment detail.`,
+          motionPrompt: `Mara realizes the new approach, signals to Ren, and they act together; the object visibly responds. Animate the acting beat with clean 2D timing and a brief camera push.`,
+          transition: { type: 'zoom-through', durationFrames: 14 },
+          canvas: { mode: 'story-cinema', background: '#080b14', textColor: '#ffffff', accentColor: '#fde047', backdropArtwork: 'abstract-waves' },
+          decorations: { cameraMotion: 'slow-zoom-in' },
+          elements: [],
+        },
+        {
+          durationRatio: 1,
+          layout: 'story-frame',
+          mediaType: 'video',
+          characters: ['Mara', 'Ren'],
+          narrationCue: 'The final wide shot reveals what changed.',
+          sceneDescription: 'A wide resolution shows the changed location and the two friends sharing the result.',
+          shotType: 'wide closing shot',
+          imagePrompt: `Original 2D animated closing frame for: ${cleanPrompt}. Wide view of Mara and Ren with the story object in its changed state; the environment shows the visible payoff. Warm evening light and a satisfying final composition.`,
+          motionPrompt: `Mara and Ren share a relieved reaction as the camera drifts back to reveal the changed environment and the complete result.`,
           transition: { type: 'fade-black', durationFrames: 16 },
-          canvas: { mode: 'story-cinema', background: '#050609', textColor: '#ffffff', accentColor: '#fde047', backdropArtwork: 'city-horizon' },
+          canvas: { mode: 'story-cinema', background: '#050609', textColor: '#ffffff', accentColor: '#fde047', backdropArtwork: 'abstract-waves' },
           decorations: { cameraMotion: 'gentle-drift' },
           elements: [],
         },
