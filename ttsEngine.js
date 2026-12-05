@@ -1,6 +1,7 @@
 import { GoogleGenAI } from '@google/genai';
-import { writeFile, mkdir } from 'fs/promises';
+import { writeFile, mkdir, rename, unlink } from 'fs/promises';
 import { join, dirname } from 'path';
+import { randomUUID } from 'crypto';
 
 /**
  * Gemini 3.8 Flash TTS Engine
@@ -35,6 +36,24 @@ export const VOICE_STYLES = [
 
 const TTS_MODEL = 'gemini-3.8-flash-tts';
 
+async function writeAudioAtomically(outputPath, audioBuffer) {
+  await mkdir(dirname(outputPath), { recursive: true });
+  const tempPath = `${outputPath}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(tempPath, audioBuffer);
+    await rename(tempPath, outputPath);
+  } catch (err) {
+    try {
+      await unlink(tempPath);
+    } catch (cleanupError) {
+      if (cleanupError.code !== 'ENOENT') {
+        console.warn(`Could not remove incomplete audio ${tempPath}:`, cleanupError.message);
+      }
+    }
+    throw err;
+  }
+}
+
 /**
  * Generate single-speaker voiceover audio.
  * @param {Object} options
@@ -45,7 +64,13 @@ const TTS_MODEL = 'gemini-3.8-flash-tts';
  * @param {string} options.outputPath - Where to save the WAV file
  * @returns {Promise<string>} Path to the generated WAV file
  */
-export async function generateVoiceover({ apiKey, text, voice = 'Puck', style = 'neutral and clear', outputPath }) {
+export async function generateVoiceover({
+  apiKey,
+  text,
+  voice = 'Puck',
+  style = 'neutral and clear',
+  outputPath,
+}) {
   const client = new GoogleGenAI({ apiKey, httpOptions: { apiVersion: 'v1beta' } });
 
   const interaction = await client.interactions.create({
@@ -73,13 +98,58 @@ export async function generateVoiceover({ apiKey, text, voice = 'Puck', style = 
     throw new Error('TTS returned no audio data');
   }
 
-  // Ensure output directory exists
-  await mkdir(dirname(outputPath), { recursive: true });
-
-  // Decode base64 audio and write to file
   const audioBuffer = Buffer.from(interaction.output_audio.data, 'base64');
-  await writeFile(outputPath, audioBuffer);
+  await writeAudioAtomically(outputPath, audioBuffer);
 
+  return outputPath;
+}
+
+const AURA_SPEAKERS = {
+  Puck: 'orion',
+  Charon: 'zeus',
+  Kore: 'hera',
+  Fenrir: 'angus',
+  Aoede: 'asteria',
+  Leda: 'luna',
+  Orus: 'arcas',
+  Zephyr: 'stella',
+};
+
+export async function generateCloudflareVoiceover({
+  accountId,
+  apiToken,
+  text,
+  voice = 'Charon',
+  outputPath,
+}) {
+  const endpoint =
+    `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/run/@cf/deepgram/aura-1`;
+  const response = await fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ text, speaker: AURA_SPEAKERS[voice] || 'zeus', encoding: 'mp3' }),
+    signal: AbortSignal.timeout(60000),
+  });
+
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    const details = Array.isArray(data.errors)
+      ? data.errors.map((item) => item?.message).filter(Boolean).join('; ')
+      : '';
+    throw new Error(details || `Cloudflare Aura narration failed (HTTP ${response.status}).`);
+  }
+  if (!response.headers.get('content-type')?.toLowerCase().includes('audio/')) {
+    throw new Error('Cloudflare Aura did not return an audio response.');
+  }
+
+  const audioBuffer = Buffer.from(await response.arrayBuffer());
+  if (!audioBuffer.length) {
+    throw new Error('Cloudflare Aura returned an empty audio response.');
+  }
+  await writeAudioAtomically(outputPath, audioBuffer);
   return outputPath;
 }
 
@@ -131,6 +201,64 @@ export async function generateMultiSpeakerVoiceover({ apiKey, turns, speakers, o
   await writeFile(outputPath, audioBuffer);
 
   return outputPath;
+}
+
+/**
+ * Hybrid voiceover: tries Gemini TTS first (when apiKey is present) and automatically
+ * falls back to Cloudflare Aura MP3 if Gemini fails or hits quota.
+ */
+export async function generateHybridVoiceover({
+  apiKey,
+  accountId,
+  apiToken,
+  text,
+  voice = 'Charon',
+  style = 'storytelling and narrative',
+  wavOutputPath,
+  mp3OutputPath,
+}) {
+  const hasGemini = typeof apiKey === 'string' && Boolean(apiKey.trim());
+  const hasCloudflare =
+    typeof accountId === 'string' &&
+    Boolean(accountId.trim()) &&
+    typeof apiToken === 'string' &&
+    Boolean(apiToken.trim());
+
+  if (!hasGemini && !hasCloudflare) {
+    throw new Error('Enter a Gemini API key or Cloudflare credentials for narration.');
+  }
+
+  let geminiError = null;
+  if (hasGemini) {
+    try {
+      await generateVoiceover({
+        apiKey: apiKey.trim(),
+        text,
+        voice,
+        style,
+        outputPath: wavOutputPath,
+      });
+      return { outputPath: wavOutputPath, provider: 'gemini', fallbackUsed: false };
+    } catch (err) {
+      geminiError = err;
+      if (!hasCloudflare) throw err;
+      console.warn(`Gemini TTS failed (${err.message}); falling back to Cloudflare Aura.`);
+    }
+  }
+
+  await generateCloudflareVoiceover({
+    accountId: accountId.trim(),
+    apiToken: apiToken.trim(),
+    text,
+    voice,
+    outputPath: mp3OutputPath,
+  });
+  return {
+    outputPath: mp3OutputPath,
+    provider: 'cloudflare',
+    fallbackUsed: Boolean(geminiError),
+    primaryError: geminiError?.message || null,
+  };
 }
 
 /**

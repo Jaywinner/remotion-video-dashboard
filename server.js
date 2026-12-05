@@ -12,11 +12,12 @@ import { bundle } from '@remotion/bundler';
 import { renderMedia, selectComposition } from '@remotion/renderer';
 import { synthesizeCustomAudio } from './soundGenerator.js';
 import { ensureAudioLibrary, matchAudioTrack, CURATED_TRACKS } from './audioLibrary.js';
-import { VOICES, VOICE_STYLES, generateVoiceover, generateMultiSpeakerVoiceover } from './ttsEngine.js';
+import { VOICES, VOICE_STYLES, generateVoiceover, generateCloudflareVoiceover, generateHybridVoiceover, generateMultiSpeakerVoiceover } from './ttsEngine.js';
 import { generateScript, parseNarrationTurns } from './scriptGenerator.js';
-import { directVideoPrompt } from './aiDirector.js';
+import { directVideoPrompt, ensureSceneImagePrompts } from './aiDirector.js';
 import { populatePlanMediaAssets } from './imageGenerator.js';
-import { getUnresolvedStorySceneNumbers, prepareStoryPlan } from './storyMode.js';
+import { getUnresolvedStorySceneNumbers, alignNarrationToScenes, prepareStoryPlan } from './storyMode.js';
+import { createLocalPenExplainer, synchronizePenNarration } from './remotionExplainers.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const VIDEO_DIR = fs.existsSync(join(__dirname, 'video')) ? join(__dirname, 'video') : join(__dirname, '..', 'video');
@@ -114,6 +115,7 @@ const RENDER_CHROMIUM_OPTIONS =
 
 let bundlePromise = null;
 const jobs = new Map();
+const pendingJobStateWrites = new Map();
 const JOB_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function getJobStatePath(jobId) {
@@ -122,11 +124,11 @@ function getJobStatePath(jobId) {
 }
 
 function removeApiKey(body = {}) {
-  const { apiKey, ...safeBody } = body;
+  const { apiKey, openaiApiKey, cloudflareApiToken, providerMode, ...safeBody } = body;
   return safeBody;
 }
 
-async function persistJobState(jobId) {
+async function writePersistedJobState(jobId) {
   const job = jobs.get(jobId);
   const statePath = getJobStatePath(jobId);
   if (!job?.resumeSupported || !statePath) return;
@@ -149,6 +151,19 @@ async function persistJobState(jobId) {
   const tempPath = `${statePath}.${randomUUID()}.tmp`;
   await writeFile(tempPath, JSON.stringify(state, null, 2), 'utf-8');
   await rename(tempPath, statePath);
+}
+
+function persistJobState(jobId) {
+  const previousWrite = pendingJobStateWrites.get(jobId) || Promise.resolve();
+  const write = previousWrite
+    .catch(() => {})
+    .then(() => writePersistedJobState(jobId));
+  pendingJobStateWrites.set(jobId, write);
+  return write.finally(() => {
+    if (pendingJobStateWrites.get(jobId) === write) {
+      pendingJobStateWrites.delete(jobId);
+    }
+  });
 }
 
 async function readPersistedJob(jobId) {
@@ -323,6 +338,11 @@ async function runVideoJob(jobId, body, savedCheckpoint = null) {
     aspectRatio,
     includeAiVisuals = true,
     apiKey,
+    imageProvider = 'gemini',
+    voiceoverProvider = 'gemini',
+    hybridGeminiImageCount = 2,
+    cloudflareAccountId,
+    cloudflareApiToken,
     prompt = '',
     durationSeconds = 15,
     quality = 'fast', // 'fast' | 'high'
@@ -338,13 +358,54 @@ async function runVideoJob(jobId, body, savedCheckpoint = null) {
   } = body;
 
   try {
+    const geminiApiKey = typeof apiKey === 'string' ? apiKey.trim() : '';
+    const cloudflareId = typeof cloudflareAccountId === 'string' ? cloudflareAccountId.trim() : '';
+    const cloudflareToken = typeof cloudflareApiToken === 'string' ? cloudflareApiToken.trim() : '';
+    const generateNarration = async (text, baseOutputNoExt, voice, style) => {
+      const wavPath = `${baseOutputNoExt}.wav`;
+      const mp3Path = `${baseOutputNoExt}.mp3`;
+      if (voiceoverProvider === 'cloudflare') {
+        await generateCloudflareVoiceover({
+          accountId: cloudflareId,
+          apiToken: cloudflareToken,
+          text,
+          voice,
+          outputPath: mp3Path,
+        });
+        return { outputPath: mp3Path, provider: 'cloudflare', fallbackUsed: false };
+      }
+      if (voiceoverProvider === 'hybrid') {
+        return generateHybridVoiceover({
+          apiKey: geminiApiKey,
+          accountId: cloudflareId,
+          apiToken: cloudflareToken,
+          text,
+          voice,
+          style,
+          wavOutputPath: wavPath,
+          mp3OutputPath: mp3Path,
+        });
+      }
+      await generateVoiceover({ apiKey: geminiApiKey, text, voice, style, outputPath: wavPath });
+      return { outputPath: wavPath, provider: 'gemini', fallbackUsed: false };
+    };
     const resolvedStyle = reviewedPlan?.templateStyle || (templateStyle === 'story-mode' ? 'story-mode' : 'motion-graphics');
     const resolvedRatio = reviewedPlan?.aspectRatio || aspectRatio || (resolvedStyle === 'story-mode' ? '9:16' : '16:9');
-    const isLongform = mode === 'longform' || Number(targetDurationMinutes) > 2;
+    const isLongform = mode === 'longform';
     const cpuCount = IS_CLOUD_LOW_MEM ? 1 : Math.max(2, Math.min(4, os.cpus().length));
 
     if (resolvedStyle === 'story-mode' && includeAiVisuals === false) {
       throw new Error('Story Mode requires generated scene media. Turn on “Generate Mixed Story Media” and try again.');
+    }
+
+    let plan = checkpoint.plan || reviewedPlan;
+    if (!plan) {
+      plan = createLocalPenExplainer(prompt, {
+        templateStyle: resolvedStyle,
+        aspectRatio: resolvedRatio,
+        durationSeconds: Number(durationSeconds) || 15,
+        isLongform,
+      });
     }
 
     updateJob(jobId, {
@@ -352,15 +413,28 @@ async function runVideoJob(jobId, body, savedCheckpoint = null) {
       stage: checkpoint.phase || 'planning',
       message: checkpoint.plan
         ? 'Resuming from the saved story plan and completed assets...'
+        : plan?.visualEngine === 'remotion-local'
+          ? 'Preparing a local Remotion pen explainer...'
         : 'AI Director: Reading prompt & understanding creative vision...',
       progress: checkpoint.plan ? 12 : 6,
     });
 
     // 1. Understand prompt & extract pure voiceover script (NO instructions spoken!)
-    let plan = checkpoint.plan || reviewedPlan;
     if (!plan || !plan.voiceoverScript) {
+      if (imageProvider === 'gemini' && !geminiApiKey) {
+        throw new Error('This topic needs AI planning. Enter a Gemini API key or switch AI Provider to Cloudflare/Hybrid.');
+      }
+      if (imageProvider === 'cloudflare' && (!cloudflareId || !cloudflareToken)) {
+        throw new Error('Enter your Cloudflare Account ID and API token to plan this video with Workers AI.');
+      }
+      if (imageProvider === 'hybrid' && !geminiApiKey && (!cloudflareId || !cloudflareToken)) {
+        throw new Error('Enter your Gemini API key and/or Cloudflare credentials for Hybrid mode.');
+      }
       plan = await directVideoPrompt({
-        apiKey: apiKey.trim(),
+        apiKey: geminiApiKey,
+        cloudflareAccountId: cloudflareId,
+        cloudflareApiToken: cloudflareToken,
+        planningProvider: imageProvider,
         prompt: prompt.trim(),
         durationSeconds: Number(durationSeconds) || 15,
         isLongform,
@@ -368,6 +442,16 @@ async function runVideoJob(jobId, body, savedCheckpoint = null) {
         templateStyle: resolvedStyle,
         aspectRatio: resolvedRatio,
       });
+    }
+    const isLocalRemotion = plan.visualEngine === 'remotion-local' && plan.localExplainerType === 'pen';
+    if (isLocalRemotion) {
+      plan = synchronizePenNarration(plan);
+    }
+    if (!isLocalRemotion) {
+      if (plan.voiceoverScript && Array.isArray(plan.scenes) && plan.scenes.length > 0) {
+        plan.scenes = alignNarrationToScenes(plan.scenes, plan.voiceoverScript);
+      }
+      plan = ensureSceneImagePrompts(plan, prompt);
     }
     if (resolvedStyle === 'story-mode') {
       plan.voiceoverScript = plan.voiceoverScript || plan.subtitles || '';
@@ -382,21 +466,47 @@ async function runVideoJob(jobId, body, savedCheckpoint = null) {
     const chosenVoice = voice || plan.suggestedVoice || 'Charon';
     const chosenStyle = voiceStyle || plan.suggestedTone || 'storytelling and narrative';
 
-    // Generate AI images & consistent characters when enabled
-    if (includeAiVisuals !== false) {
+    if (isLocalRemotion) {
+      updateJob(jobId, {
+        stage: 'artwork',
+        message: 'Building the pen, exploded parts, and labels in one Remotion visual system...',
+        progress: 18,
+      });
+      await checkpointJob(jobId, { phase: 'voiceover', plan });
+    } else if (includeAiVisuals !== false) {
       updateJob(jobId, {
         stage: 'artwork',
         message: resolvedStyle === 'story-mode'
-          ? 'Building story beats and their selected image, video & animation media...'
-          : 'Generating bespoke editorial images & characters...',
+          ? imageProvider === 'hybrid'
+            ? 'Hybrid Story Mode: Gemini (1–2 key visuals) + Cloudflare FLUX (remaining scenes)...'
+            : 'Building story beats and their selected image, video & animation media...'
+          : resolvedStyle === 'motion-graphics' && !isLongform
+            ? imageProvider === 'hybrid'
+              ? `Hybrid Motion Graphics: Gemini (up to ${hybridGeminiImageCount} key images) + Cloudflare FLUX (remaining scenes)...`
+              : imageProvider === 'cloudflare'
+                ? 'Generating one Cloudflare FLUX image for each planned scene...'
+                : 'Generating up to 3 realistic Gemini key images for Remotion to animate...'
+            : 'Generating the scene-specific visuals from your image prompts...',
         progress: 12,
       });
       const { stats: mediaStats } = await populatePlanMediaAssets({
-        apiKey: apiKey.trim(),
+        apiKey: geminiApiKey,
         plan,
         outputDir: join(GENERATED_DIR, jobId),
         baseUrl: `http://127.0.0.1:${PORT}/generated/${jobId}`,
         aspectRatio: resolvedRatio,
+        maxSceneImages: resolvedStyle === 'motion-graphics' && !isLongform
+          ? (imageProvider === 'cloudflare' || imageProvider === 'hybrid')
+            ? Math.min(6, plan.scenes.length)
+            : 3
+          : undefined,
+        imageProvider,
+        hybridGeminiImageCount,
+        storyRenderMode: imageProvider === 'cloudflare' || (imageProvider === 'hybrid' && !geminiApiKey)
+          ? 'storyboard-images'
+          : 'animated-video',
+        cloudflareAccountId,
+        cloudflareApiToken,
         durationSeconds: isLongform
           ? Number(targetDurationMinutes) * 60
           : Number(durationSeconds) || 15,
@@ -410,9 +520,42 @@ async function runVideoJob(jobId, body, savedCheckpoint = null) {
           });
         },
       });
+      if (mediaStats.errors.length > 0) {
+        updateJob(jobId, {
+          stage: 'artwork',
+          message: `Some media requests hit limits${mediaStats.imagesGenerated > 0 ? ` (${mediaStats.geminiImagesGenerated} Gemini + ${mediaStats.cloudflareImagesGenerated} Cloudflare succeeded)` : ''}${mediaStats.reusedSceneImages > 0 ? `; reused visuals in ${mediaStats.reusedSceneImages} scene(s)` : ''}. ${mediaStats.errors[0].slice(0, 180)}`,
+          progress: 24,
+        });
+      } else if (imageProvider === 'hybrid') {
+        updateJob(jobId, {
+          stage: 'artwork',
+          message: `Hybrid visuals ready: ${mediaStats.geminiImagesGenerated} Gemini + ${mediaStats.cloudflareImagesGenerated} Cloudflare FLUX image(s).`,
+          progress: 24,
+        });
+      } else if (mediaStats.reusedSceneImages > 0) {
+        updateJob(jobId, {
+          stage: 'artwork',
+          message: `Using ${mediaStats.imagesGenerated} scene-specific image(s); reused visuals in ${mediaStats.reusedSceneImages} additional scene(s).`,
+          progress: 24,
+        });
+      }
+      if (resolvedStyle === 'motion-graphics' && !isLongform && !isLocalRemotion) {
+        const scenesWithoutImages = plan.scenes
+          .map((scene, index) => (!scene.imageUrl ? index + 1 : null))
+          .filter((sceneNumber) => sceneNumber !== null);
+        if (scenesWithoutImages.length > 0) {
+          const providerIssue = mediaStats.errors[0]
+            ? ` First provider response: ${mediaStats.errors[0].slice(0, 240)}`
+            : '';
+          throw new Error(
+            `Image generation did not return a visible scene image for scene(s) ${scenesWithoutImages.join(', ')}. Rendering stopped instead of using text-only or fallback scenes.${providerIssue}`
+          );
+        }
+      }
       if (resolvedStyle === 'story-mode') {
         const unresolvedScenes = getUnresolvedStorySceneNumbers(plan.scenes);
-        const requiredMovingClips = mediaStats.totalVideoTargets > 0
+        const allowImageFallbackAnimation = imageProvider === 'hybrid' && unresolvedScenes.length === 0;
+        const requiredMovingClips = mediaStats.totalVideoTargets > 0 && !allowImageFallbackAnimation
           ? Math.ceil(mediaStats.totalVideoTargets / 2)
           : 0;
         const insufficientMovingClips =
@@ -423,10 +566,17 @@ async function runVideoJob(jobId, body, savedCheckpoint = null) {
             : `Only ${mediaStats.videosGenerated} of ${mediaStats.totalVideoTargets} requested video/animation clips were generated; at least ${requiredMovingClips} are needed.`;
           const providerIssue = mediaStats.errors[0]
             ? ` Provider response: ${mediaStats.errors[0].slice(0, 240)}`
-            : ' Check that your Gemini account has image and video generation quota enabled.';
+            : ` Check your ${imageProvider === 'cloudflare' ? 'Cloudflare Workers AI' : 'Gemini'} account and model access.`;
           throw new Error(
             `Story Mode stopped before rendering instead of substituting placeholder artwork. ${sceneIssue}${insufficientMovingClips ? ' The result would otherwise be mostly still frames.' : ''}${providerIssue}`
           );
+        }
+        if (imageProvider === 'hybrid' && mediaStats.totalVideoTargets > 0 && mediaStats.videosGenerated === 0) {
+          updateJob(jobId, {
+            stage: 'artwork',
+            message: `Gemini video clip limit reached; animating all ${mediaStats.imagesGenerated} Gemini + Cloudflare scene visuals with Remotion camera motion.`,
+            progress: 24,
+          });
         }
       }
       await checkpointJob(jobId, { phase: 'voiceover', plan });
@@ -477,25 +627,20 @@ async function runVideoJob(jobId, body, savedCheckpoint = null) {
           progress: baseProgress,
         });
 
-        const voiceoverFilename = `tts-${jobId}-ch${chapterNum}.wav`;
-        const voiceoverPath = join(AUDIO_OUTPUT_DIR, voiceoverFilename);
+        const voiceoverBase = join(AUDIO_OUTPUT_DIR, `tts-${jobId}-ch${chapterNum}`);
         let finalVoiceoverPath =
           savedChapter.voiceoverPath && fs.existsSync(savedChapter.voiceoverPath)
             ? savedChapter.voiceoverPath
-            : fs.existsSync(voiceoverPath)
-              ? voiceoverPath
-              : null;
+            : fs.existsSync(`${voiceoverBase}.wav`)
+              ? `${voiceoverBase}.wav`
+              : fs.existsSync(`${voiceoverBase}.mp3`)
+                ? `${voiceoverBase}.mp3`
+                : null;
 
-        if (!finalVoiceoverPath) {
+        if (!finalVoiceoverPath && voiceoverProvider !== 'captions') {
           try {
-            await generateVoiceover({
-              apiKey: apiKey.trim(),
-              text: chapter.narration,
-              voice: chosenVoice,
-              style: chosenStyle,
-              outputPath: voiceoverPath,
-            });
-            finalVoiceoverPath = voiceoverPath;
+            const ttsResult = await generateNarration(chapter.narration, voiceoverBase, chosenVoice, chosenStyle);
+            finalVoiceoverPath = ttsResult.outputPath;
           } catch (ttsErr) {
             if (resolvedStyle === 'story-mode') {
               throw new Error(`Story Mode narration generation failed for chapter ${chapterNum}: ${ttsErr.message}`);
@@ -682,42 +827,61 @@ async function runVideoJob(jobId, body, savedCheckpoint = null) {
     // ==========================================
     updateJob(jobId, {
       stage: 'tts',
-      message: `Voice Actor (${chosenVoice}): Synthesizing narration...`,
+      message: voiceoverProvider === 'captions'
+        ? 'Using on-screen subtitles; spoken narration is turned off.'
+        : voiceoverProvider === 'cloudflare'
+          ? 'Generating spoken narration with Cloudflare Aura...'
+          : voiceoverProvider === 'hybrid'
+            ? `Voice Actor (${chosenVoice}): Synthesizing Gemini narration (Cloudflare Aura backup ready)...`
+            : isLocalRemotion && !geminiApiKey
+              ? 'Using the scene-matched captions; skipping Gemini voiceover...'
+              : `Voice Actor (${chosenVoice}): Synthesizing narration...`,
       progress: 20,
     });
 
-    const voiceoverFilename = `voiceover-${jobId}.wav`;
-    const voiceoverPath = join(AUDIO_OUTPUT_DIR, voiceoverFilename);
+    const voiceoverBase = join(AUDIO_OUTPUT_DIR, `voiceover-${jobId}`);
     let finalVoiceoverPath =
       checkpoint.voiceoverPath && fs.existsSync(checkpoint.voiceoverPath)
         ? checkpoint.voiceoverPath
-        : fs.existsSync(voiceoverPath)
-          ? voiceoverPath
-          : null;
+        : fs.existsSync(`${voiceoverBase}.wav`)
+          ? `${voiceoverBase}.wav`
+          : fs.existsSync(`${voiceoverBase}.mp3`)
+            ? `${voiceoverBase}.mp3`
+            : null;
 
-    if (!finalVoiceoverPath) {
+    if (!finalVoiceoverPath && voiceoverProvider !== 'captions') {
       try {
-        await generateVoiceover({
-          apiKey: apiKey.trim(),
-          text: plan.voiceoverScript,
-          voice: chosenVoice,
-          style: chosenStyle,
-          outputPath: voiceoverPath,
-        });
-        finalVoiceoverPath = voiceoverPath;
+        const ttsResult = await generateNarration(plan.voiceoverScript, voiceoverBase, chosenVoice, chosenStyle);
+        finalVoiceoverPath = ttsResult.outputPath;
+        if (ttsResult.fallbackUsed) {
+          updateJob(jobId, {
+            stage: 'tts',
+            message: `Gemini voiceover unavailable (${ttsResult.primaryError?.slice(0, 120) || 'limit reached'}); switched seamlessly to Cloudflare Aura narration.`,
+            progress: 24,
+          });
+        }
       } catch (ttsErr) {
         if (resolvedStyle === 'story-mode') {
           throw new Error(`Story Mode narration generation failed: ${ttsErr.message}`);
         }
         console.warn('Voiceover generation note:', ttsErr.message);
+        updateJob(jobId, {
+          stage: 'tts',
+          message: `Voiceover could not be generated; continuing with on-screen subtitles only. ${ttsErr.message.slice(0, 180)}`,
+          progress: 24,
+        });
       }
+    } else if (!finalVoiceoverPath) {
+      console.info('Rendering with on-screen subtitles only; spoken narration was not selected.');
     }
 
     // Actual duration is governed by voiceover length
     const calculatedDuration = checkpoint.calculatedDuration ||
       (finalVoiceoverPath
         ? Math.max(6, getAudioDuration(finalVoiceoverPath))
-        : Number(durationSeconds) || 15);
+        : isLocalRemotion
+          ? Math.max(Number(durationSeconds) || 15, Number(plan.suggestedDurationSeconds) || 0)
+          : Number(durationSeconds) || 15);
     await checkpointJob(jobId, {
       phase: 'render',
       plan,
@@ -735,7 +899,7 @@ async function runVideoJob(jobId, body, savedCheckpoint = null) {
       aspectRatio: resolvedRatio,
       templateStyle: resolvedStyle,
       durationSeconds: calculatedDuration,
-      subtitles: plan.subtitles || plan.voiceoverScript,
+      subtitles: isLocalRemotion ? '' : plan.subtitles || plan.voiceoverScript,
       globalStyle: plan.globalStyle || { primaryColor: '#ef233c' },
       colorPalette: plan.colorPalette,
       scenes: plan.scenes && plan.scenes.length > 0 ? plan.scenes : [
@@ -923,16 +1087,57 @@ app.get('/api/voices', (req, res) => {
  */
 app.post('/api/direct-prompt', async (req, res) => {
   try {
-    const { apiKey, prompt, durationSeconds, isLongform, targetDurationMinutes, templateStyle, aspectRatio } = req.body || {};
-    if (!apiKey?.trim()) {
-      return res.status(400).json({ error: 'Gemini API key is required' });
-    }
+    const {
+      apiKey,
+      imageProvider = 'gemini',
+      cloudflareAccountId,
+      cloudflareApiToken,
+      prompt,
+      durationSeconds,
+      isLongform,
+      targetDurationMinutes,
+      templateStyle,
+      aspectRatio,
+    } = req.body || {};
+    const hasApiKey = typeof apiKey === 'string' && Boolean(apiKey.trim());
     if (!prompt?.trim()) {
       return res.status(400).json({ error: 'Please describe your video idea.' });
     }
 
+    const localPlan = createLocalPenExplainer(prompt.trim(), {
+      templateStyle: templateStyle === 'story-mode' ? 'story-mode' : 'motion-graphics',
+      aspectRatio: aspectRatio || (templateStyle === 'story-mode' ? '9:16' : '16:9'),
+      durationSeconds: Number(durationSeconds) || 15,
+      isLongform: Boolean(isLongform),
+    });
+    if (localPlan) {
+      return res.json({ success: true, plan: localPlan });
+    }
+
+    const hasCloudflareCreds =
+      typeof cloudflareAccountId === 'string' &&
+      Boolean(cloudflareAccountId.trim()) &&
+      typeof cloudflareApiToken === 'string' &&
+      Boolean(cloudflareApiToken.trim());
+
+    if (!['cloudflare', 'gemini', 'hybrid'].includes(imageProvider)) {
+      return res.status(400).json({ error: 'Choose a supported AI provider.' });
+    }
+    if (imageProvider === 'gemini' && !hasApiKey) {
+      return res.status(400).json({ error: 'Gemini API key is required for Gemini planning.' });
+    }
+    if (imageProvider === 'cloudflare' && !hasCloudflareCreds) {
+      return res.status(400).json({ error: 'Enter your Cloudflare Account ID and API token to plan with Workers AI.' });
+    }
+    if (imageProvider === 'hybrid' && !hasApiKey && !hasCloudflareCreds) {
+      return res.status(400).json({ error: 'Enter a Gemini API key and/or Cloudflare credentials for Hybrid mode.' });
+    }
+
     const plan = await directVideoPrompt({
-      apiKey: apiKey.trim(),
+      apiKey: hasApiKey ? apiKey.trim() : '',
+      cloudflareAccountId: typeof cloudflareAccountId === 'string' ? cloudflareAccountId.trim() : '',
+      cloudflareApiToken: typeof cloudflareApiToken === 'string' ? cloudflareApiToken.trim() : '',
+      planningProvider: imageProvider,
       prompt: prompt.trim(),
       durationSeconds: Number(durationSeconds) || 15,
       isLongform: Boolean(isLongform),
@@ -1019,9 +1224,13 @@ app.post('/api/edit-video', async (req, res) => {
 
     const id = randomUUID();
     let finalVoiceoverPath = null;
-
     // 1. Generate Voiceover if requested
-    if (voiceoverText && apiKey) {
+    if (voiceoverText && !apiKey?.trim()) {
+      return res.status(400).json({
+        error: 'Gemini API key is required to generate narration.',
+      });
+    }
+    if (voiceoverText) {
       const voiceoverFilename = `edit-voice-${id}.wav`;
       const voPath = join(AUDIO_OUTPUT_DIR, voiceoverFilename);
       await generateVoiceover({
@@ -1108,6 +1317,52 @@ app.post('/api/verify-key', async (req, res) => {
   }
 });
 
+app.post('/api/verify-cloudflare', async (req, res) => {
+  const { cloudflareAccountId, cloudflareApiToken } = req.body || {};
+  if (
+    typeof cloudflareAccountId !== 'string' ||
+    !cloudflareAccountId.trim() ||
+    typeof cloudflareApiToken !== 'string' ||
+    !cloudflareApiToken.trim()
+  ) {
+    return res.status(400).json({
+      valid: false,
+      error: 'Enter your Cloudflare Account ID and API token first.',
+    });
+  }
+
+  try {
+    const modelSearchUrl = new URL(
+      `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(cloudflareAccountId.trim())}/ai/models/search`
+    );
+    modelSearchUrl.searchParams.set('search', '@cf/black-forest-labs/flux-1-schnell');
+    const response = await fetch(modelSearchUrl, {
+      headers: { Authorization: `Bearer ${cloudflareApiToken.trim()}` },
+      signal: AbortSignal.timeout(10000),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || data.success !== true) {
+      const details = Array.isArray(data.errors)
+        ? data.errors.map((item) => item?.message).filter(Boolean).join('; ')
+        : '';
+      return res.status(response.status === 401 || response.status === 403 ? 401 : 502).json({
+        valid: false,
+        error: details || `Cloudflare connection check failed (HTTP ${response.status}).`,
+      });
+    }
+
+    res.json({
+      valid: true,
+      message: 'Cloudflare account access verified; model access is checked when you generate.',
+    });
+  } catch (err) {
+    const message = err?.name === 'TimeoutError'
+      ? 'Timed out checking Cloudflare. Check your internet connection and try again.'
+      : err?.message || 'Cloudflare connection check failed.';
+    res.status(502).json({ valid: false, error: message });
+  }
+});
+
 app.get('/api/videos', async (req, res) => {
   const videos = await readManifest();
   res.json({ videos });
@@ -1115,13 +1370,63 @@ app.get('/api/videos', async (req, res) => {
 
 app.post('/api/generate-video', async (req, res) => {
   const requestBody = req.body || {};
+  const imageProvider = requestBody.imageProvider || 'cloudflare';
   const { apiKey, prompt } = requestBody;
+  const hasApiKey = typeof apiKey === 'string' && Boolean(apiKey.trim());
+  const voiceoverProvider =
+    requestBody.voiceoverProvider || (hasApiKey ? 'gemini' : 'captions');
+  const effectiveRequestBody = { ...requestBody, imageProvider, voiceoverProvider };
 
-  if (!apiKey || !apiKey.trim()) {
-    return res.status(400).json({ error: 'Please enter and verify your Gemini API key first.' });
+  const hasCloudflareCreds =
+    typeof requestBody.cloudflareAccountId === 'string' &&
+    Boolean(requestBody.cloudflareAccountId.trim()) &&
+    typeof requestBody.cloudflareApiToken === 'string' &&
+    Boolean(requestBody.cloudflareApiToken.trim());
+
+  if (!['cloudflare', 'gemini', 'hybrid'].includes(imageProvider)) {
+    return res.status(400).json({ error: 'Choose a supported AI provider.' });
+  }
+  if (!['captions', 'cloudflare', 'gemini', 'hybrid'].includes(voiceoverProvider)) {
+    return res.status(400).json({ error: 'Choose a supported narration provider.' });
   }
   if (!prompt || prompt.trim().length < 3) {
     return res.status(400).json({ error: 'Please describe the video or prompt.' });
+  }
+  let localPlan = null;
+  if (
+    requestBody.reviewedPlan?.visualEngine === 'remotion-local' &&
+    requestBody.reviewedPlan?.localExplainerType === 'pen'
+  ) {
+    localPlan = requestBody.reviewedPlan;
+  } else if (!requestBody.reviewedPlan) {
+    localPlan = createLocalPenExplainer(prompt.trim(), {
+      templateStyle: requestBody.templateStyle === 'story-mode' ? 'story-mode' : 'motion-graphics',
+      aspectRatio: requestBody.aspectRatio || '16:9',
+      durationSeconds: Number(requestBody.durationSeconds) || 15,
+      isLongform: requestBody.mode === 'longform',
+    });
+  }
+  const needsAiPlanning = !requestBody.reviewedPlan?.voiceoverScript && !localPlan;
+  if (needsAiPlanning && imageProvider === 'gemini' && !hasApiKey) {
+    return res.status(400).json({ error: 'Enter a Gemini API key or switch AI Provider to Cloudflare/Hybrid.' });
+  }
+  if (voiceoverProvider === 'gemini' && !hasApiKey) {
+    return res.status(400).json({ error: 'Enter a Gemini API key for Gemini narration, or choose Cloudflare Aura / Hybrid / Captions.' });
+  }
+  if (voiceoverProvider === 'hybrid' && !hasApiKey && !hasCloudflareCreds) {
+    return res.status(400).json({ error: 'Enter a Gemini API key or Cloudflare credentials for Hybrid narration.' });
+  }
+  if (imageProvider === 'hybrid' && !hasApiKey && !hasCloudflareCreds) {
+    return res.status(400).json({ error: 'Enter Gemini and/or Cloudflare credentials for Hybrid mode.' });
+  }
+  const needsCloudflare =
+    (imageProvider === 'cloudflare' &&
+      (needsAiPlanning || (requestBody.includeAiVisuals !== false && !localPlan))) ||
+    voiceoverProvider === 'cloudflare';
+  if (needsCloudflare && !hasCloudflareCreds) {
+    return res.status(400).json({
+      error: 'Enter your Cloudflare Account ID and API token for Workers AI planning, FLUX visuals, or Aura narration.',
+    });
   }
 
   const requestedJobId = typeof requestBody.jobId === 'string' ? requestBody.jobId : '';
@@ -1149,7 +1454,7 @@ app.post('/api/generate-video', async (req, res) => {
     clients: new Set(),
     running: true,
     resumeSupported,
-    body: removeApiKey(requestBody),
+    body: removeApiKey(effectiveRequestBody),
     checkpoint: { phase: 'planning' },
     createdAt: new Date().toISOString(),
   });
@@ -1161,16 +1466,13 @@ app.post('/api/generate-video', async (req, res) => {
     return res.status(500).json({ error: `Could not save Story Mode resume state: ${err.message}` });
   }
 
-  runVideoJob(jobId, requestBody);
+  runVideoJob(jobId, effectiveRequestBody);
   res.json({ jobId });
 });
 
 app.post('/api/jobs/:id/continue', async (req, res) => {
   const jobId = req.params.id;
-  const { apiKey } = req.body || {};
-  if (!apiKey || !apiKey.trim()) {
-    return res.status(400).json({ error: 'Enter your Gemini API key to continue the saved job.' });
-  }
+  const { apiKey, cloudflareApiToken, cloudflareAccountId } = req.body || {};
 
   let job = jobs.get(jobId);
   if (!job) {
@@ -1199,6 +1501,33 @@ app.post('/api/jobs/:id/continue', async (req, res) => {
   if (!job.resumeSupported) {
     return res.status(400).json({ error: 'Continue is currently available for Story Mode jobs.' });
   }
+  const hasCfCreds =
+    typeof cloudflareApiToken === 'string' &&
+    Boolean(cloudflareApiToken.trim()) &&
+    typeof cloudflareAccountId === 'string' &&
+    Boolean(cloudflareAccountId.trim());
+  const hasGeminiCreds = typeof apiKey === 'string' && Boolean(apiKey.trim());
+  if (job.body?.imageProvider === 'cloudflare' && !hasCfCreds) {
+    return res.status(400).json({
+      error: 'Enter your Cloudflare Account ID and API token to continue this job.',
+    });
+  }
+  if (job.body?.voiceoverProvider === 'cloudflare' && !hasCfCreds) {
+    return res.status(400).json({ error: 'Enter your Cloudflare Account ID and API token to continue narration.' });
+  }
+  if (
+    (job.body?.imageProvider === 'gemini' || job.body?.voiceoverProvider === 'gemini') &&
+    !hasGeminiCreds
+  ) {
+    return res.status(400).json({ error: 'Enter your Gemini API key to continue this saved job.' });
+  }
+  if (
+    (job.body?.imageProvider === 'hybrid' || job.body?.voiceoverProvider === 'hybrid') &&
+    !hasGeminiCreds &&
+    !hasCfCreds
+  ) {
+    return res.status(400).json({ error: 'Enter Gemini and/or Cloudflare credentials to continue this Hybrid job.' });
+  }
   if (job.status === 'done') {
     return res.status(409).json({ error: 'This job has already completed.' });
   }
@@ -1220,7 +1549,7 @@ app.post('/api/jobs/:id/continue', async (req, res) => {
     return res.status(500).json({ error: `Could not update the saved job checkpoint: ${err.message}` });
   }
 
-  runVideoJob(jobId, { ...job.body, apiKey }, job.checkpoint);
+  runVideoJob(jobId, { ...job.body, apiKey, cloudflareApiToken, cloudflareAccountId }, job.checkpoint);
   res.json({ jobId, alreadyRunning: false });
 });
 

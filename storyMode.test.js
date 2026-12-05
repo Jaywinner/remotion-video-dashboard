@@ -20,22 +20,36 @@ test('story voiceover is split into contiguous scene cues weighted by spoken wor
   );
 });
 
-test('story media choices are retained and legacy scenes receive a balanced mix', () => {
+test('story keeps one story-critical moving shot and defaults remaining beats to stills', () => {
   const plan = prepareStoryPlan({
     voiceoverScript: 'One two three four five six.',
     scenes: [
-      { mediaType: 'animation' },
-      {},
-      {},
+      { mediaType: 'animation', motionPrompt: 'A moving opening shot.' },
+      { mediaType: 'image' },
+      { mediaType: 'video', motionPrompt: 'The turning point unfolds.' },
+      { mediaType: 'animation', motionPrompt: 'A moving ending.' },
       {},
     ],
   });
 
   assert.deepEqual(
     plan.scenes.map((scene) => scene.mediaType),
-    ['animation', 'video', 'image', 'animation']
+    ['image', 'image', 'video', 'image', 'image']
   );
-  assert.equal(plan.visualDirection.artStyle.length > 0, true);
+  assert.equal(plan.scenes.filter((scene) => scene.mediaType !== 'image').length, 1);
+});
+
+test('legacy story plans use one moving beat near the story midpoint', () => {
+  const plan = prepareStoryPlan({
+    voiceoverScript: 'Opening. Progress. Turning point. Resolution.',
+    scenes: [{}, {}, {}, {}],
+  });
+
+  assert.deepEqual(
+    plan.scenes.map((scene) => scene.mediaType),
+    ['image', 'image', 'video', 'image']
+  );
+  assert.match(plan.visualDirection.artStyle, /environments and story objects/);
 });
 
 test('short narration does not produce negative or duplicated scene timing', () => {

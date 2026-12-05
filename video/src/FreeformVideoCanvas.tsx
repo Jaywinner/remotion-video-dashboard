@@ -110,6 +110,11 @@ export interface VisualElement {
 
 export interface FreeformScene {
   durationRatio?: number;
+  remotionVisual?: {
+    type: 'pen-explainer';
+    stage: 'overview' | 'exploded' | 'tip' | 'ink-flow' | 'writing';
+    heading: string;
+  };
   layout?:
     | 'story-frame'
     | 'free-stage'
@@ -127,6 +132,7 @@ export interface FreeformScene {
     | 'story-bullets';
   sceneDescription?: string;
   narrationCue?: string;
+  visualLabel?: string;
   mediaType?: 'image' | 'video' | 'animation';
   animationStyle?: string;
   imagePrompt?: string;
@@ -218,18 +224,16 @@ function isLightCanvas(scene: FreeformScene): boolean {
   return bg.includes('#fff') || bg.includes('#faf') || bg.includes('#fef') || bg.includes('255, 255, 255');
 }
 
-function getSceneColors(scene: FreeformScene, fallbackAccent: string) {
-  const light = isLightCanvas(scene);
+function getSceneColors(scene: FreeformScene, fallbackAccent: string, useUnifiedMotionStyle = false) {
+  const light = useUnifiedMotionStyle ? false : isLightCanvas(scene);
   const bg =
     scene.canvas?.background ||
     scene.background?.css ||
     (light ? '#ffffff' : '#0b0f19');
   const textColor = scene.canvas?.textColor || (light ? '#0f172a' : '#ffffff');
-  const accentColor =
-    scene.canvas?.accentColor ||
-    scene.decorations?.glowColor ||
-    fallbackAccent ||
-    (light ? '#dc2626' : '#38bdf8');
+  const accentColor = useUnifiedMotionStyle
+    ? fallbackAccent
+    : scene.canvas?.accentColor || scene.decorations?.glowColor || fallbackAccent || (light ? '#dc2626' : '#38bdf8');
   const secondaryColor = scene.canvas?.secondaryColor || (light ? '#f59e0b' : '#fbbf24');
   return { light, bg, textColor, accentColor, secondaryColor };
 }
@@ -1220,6 +1224,416 @@ function renderElement(
   }
 }
 
+type PenExplainerStage = NonNullable<FreeformScene['remotionVisual']>['stage'];
+
+const PenExplainerVisual: React.FC<{
+  stage: PenExplainerStage;
+  heading: string;
+  narrationCue: string;
+  cameraMotion?: NonNullable<FreeformScene['decorations']>['cameraMotion'];
+  localFrame: number;
+  sceneDuration: number;
+  fps: number;
+  isPortrait: boolean;
+  isOutgoingTransition: boolean;
+}> = ({ stage, heading, narrationCue, cameraMotion = 'push', localFrame, sceneDuration, fps, isPortrait, isOutgoingTransition }) => {
+  const progress = Math.max(0, Math.min(1, localFrame / Math.max(1, sceneDuration)));
+  const entrance = spring({
+    frame: Math.max(0, localFrame - 2),
+    fps,
+    config: { damping: 18, stiffness: 75 },
+  });
+  const separation = spring({
+    frame: Math.max(0, localFrame - 3),
+    fps,
+    durationInFrames: Math.max(1, Math.floor(sceneDuration * 0.55)),
+    config: { damping: 17, stiffness: 65 },
+  });
+  const spread = interpolate(separation, [0, 1], [0, 110], {
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+  });
+  const inkDraw = interpolate(progress, [0.12, 0.86], [760, 0], {
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+  });
+  const writingLineDraw = interpolate(progress, [0.12, 0.86], [820, 0], {
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+  });
+  const stageOrder: PenExplainerStage[] = ['overview', 'exploded', 'tip', 'ink-flow', 'writing'];
+  const stageNumber = stageOrder.indexOf(stage) + 1;
+  const writingT = progress;
+  const cubicPoint = (t: number, p0: number, p1: number, p2: number, p3: number) =>
+    (1 - t) ** 3 * p0 +
+    3 * (1 - t) ** 2 * t * p1 +
+    3 * (1 - t) * t ** 2 * p2 +
+    t ** 3 * p3;
+  const writingTipX = cubicPoint(writingT, 284, 450, 710, 900);
+  const writingTipY = cubicPoint(writingT, 309, 420, 210, 330);
+  const ballHighlightX = 823 + Math.cos(localFrame / 3) * 10;
+  const inkParticleX = 255 + progress * 635;
+  const parts =
+    stage === 'overview'
+      ? ['BARREL', 'INK REFILL', 'CLIP', 'WRITING TIP']
+      : stage === 'exploded'
+        ? ['BARREL', 'INK REFILL', 'POCKET CLIP', 'CLICK BUTTON', 'GRIP', 'TIP + BALL']
+        : stage === 'tip'
+          ? ['METAL TIP', 'ROLLING BALL', 'INK']
+          : stage === 'ink-flow'
+            ? ['INK RESERVOIR', 'FLOW CHANNEL', 'ROLLING BALL']
+            : ['PEN', 'PAPER', 'INK LINE'];
+  let diagramTransform = 'scale(1)';
+  if (cameraMotion === 'push' || cameraMotion === 'slow-zoom-in') {
+    diagramTransform = `scale(${1 + progress * 0.07})`;
+  } else if (cameraMotion === 'pull' || cameraMotion === 'slow-zoom-out') {
+    diagramTransform = `scale(${1.07 - progress * 0.07})`;
+  } else if (cameraMotion === 'pan-left') {
+    diagramTransform = `translateX(${20 - progress * 40}px)`;
+  } else if (cameraMotion === 'pan-right') {
+    diagramTransform = `translateX(${-20 + progress * 40}px)`;
+  } else if (cameraMotion === 'drift' || cameraMotion === 'gentle-drift') {
+    diagramTransform = `translate(${Math.sin(progress * Math.PI) * 12}px, ${Math.cos(progress * Math.PI) * -8}px)`;
+  }
+  const activePartIndex =
+    stage === 'exploded'
+      ? Math.min(parts.length - 1, Math.floor(progress * parts.length))
+      : stage === 'tip'
+        ? 1
+        : stage === 'ink-flow'
+          ? 1
+          : 0;
+  const callout = (text: string, x: number, y: number, targetX: number, targetY: number, delay = 0) => {
+    if (isOutgoingTransition) return null;
+    const reveal = interpolate(progress, [delay, delay + 0.2], [0, 1], {
+      extrapolateLeft: 'clamp',
+      extrapolateRight: 'clamp',
+    });
+    const lineLength = Math.hypot(targetX - x, targetY - (y + 8));
+    return (
+      <g key={text} opacity={reveal}>
+        <path
+          d={`M${x} ${y + 8} L${targetX} ${targetY}`}
+          fill="none"
+          stroke="#7dd3fc"
+          strokeWidth="2"
+          strokeDasharray={lineLength}
+          strokeDashoffset={lineLength * (1 - reveal)}
+        />
+        <circle cx={targetX} cy={targetY} r={5 + Math.sin(localFrame / 5) * 1.2} fill="#7dd3fc" />
+        <text x={x} y={y} fill="#e0f2fe" fontSize="20" fontWeight="700" letterSpacing="2">
+          {text}
+        </text>
+      </g>
+    );
+  };
+
+  const penAssembly = (exploded: boolean) => (
+    <g transform={`translate(0 ${Math.sin(progress * Math.PI) * -5})`}>
+      {exploded && (
+        <line
+          x1="155"
+          y1="248"
+          x2="1090"
+          y2="248"
+          stroke="#64748b"
+          strokeWidth="2"
+          strokeDasharray="9 13"
+          opacity="0.55"
+        />
+      )}
+      <g transform={`translate(${exploded ? -spread * 1.2 : 0} 0)`}>
+        <path d="M402 222 L290 247 L402 274 Z" fill="url(#pen-metal)" stroke="#cbd5e1" strokeWidth="3" />
+        <circle cx="291" cy="248" r="9" fill="#0f172a" stroke="#e0f2fe" strokeWidth="3" />
+        <path d="M291 257 C274 278 273 291 291 303 C309 291 308 278 291 257Z" fill="#38bdf8" opacity={0.75 + progress * 0.2} />
+      </g>
+      <g transform={`translate(${exploded ? -spread * 0.35 : 0} 0)`}>
+        <rect x="398" y="221" width="72" height="54" rx="8" fill="#172554" stroke="#60a5fa" strokeWidth="3" />
+      </g>
+      <g transform={`translate(${exploded ? spread * 0.42 : 0} 0)`}>
+        <rect
+          x="466"
+          y="214"
+          width="452"
+          height="68"
+          rx="28"
+          fill="url(#pen-barrel)"
+          fillOpacity={exploded ? 1 : 0.86}
+          stroke="#60a5fa"
+          strokeWidth="3"
+        />
+        {!exploded && (
+          <rect x="516" y="237" width="325" height="22" rx="11" fill="#38bdf8" opacity="0.72" />
+        )}
+      </g>
+      <g transform={`translate(${exploded ? spread * 0.78 : 0} ${exploded ? -spread * 0.58 : 0})`}>
+        <path d="M770 216 C797 151 882 149 918 218 L897 222 C866 184 820 185 797 224Z" fill="#cbd5e1" stroke="#f8fafc" strokeWidth="3" />
+      </g>
+      <g transform={`translate(${exploded ? spread * 1.17 : 0} 0)`}>
+        <path d="M898 221 L966 228 L966 268 L898 277Z" fill="#1e3a8a" stroke="#60a5fa" strokeWidth="3" />
+      </g>
+      {exploded && (
+        <g transform={`translate(0 ${spread * 0.85})`}>
+          <rect x="390" y="318" width="500" height="34" rx="17" fill="#dbeafe" stroke="#93c5fd" strokeWidth="3" />
+          <rect x="416" y="328" width="425" height="14" rx="7" fill="#38bdf8" opacity="0.9" />
+          <path d="M390 335 L370 335" stroke="#f8fafc" strokeWidth="5" strokeLinecap="round" />
+        </g>
+      )}
+    </g>
+  );
+
+  return (
+    <AbsoluteFill
+      style={{
+        background: 'radial-gradient(ellipse at 50% 42%, #172554 0%, #0b1220 62%, #070b13 100%)',
+        color: '#f8fafc',
+        fontFamily: 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+        overflow: 'hidden',
+      }}
+    >
+      <div
+        style={{
+          position: 'absolute',
+          inset: isPortrait ? '70px 48px 80px' : '48px 82px 48px',
+          display: 'flex',
+          flexDirection: 'column',
+          justifyContent: 'space-between',
+          opacity: entrance,
+          transform: `translateY(${(1 - entrance) * 22}px)`,
+        }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', opacity: isOutgoingTransition ? 0 : 1 }}>
+          <span style={{ color: '#7dd3fc', fontSize: isPortrait ? 19 : 17, fontWeight: 800, letterSpacing: '0.2em' }}>
+            OBJECT LAB · BALLPOINT PEN
+          </span>
+          <span style={{ color: '#64748b', fontSize: isPortrait ? 18 : 15, fontWeight: 700 }}>
+            {String(stageNumber).padStart(2, '0')} / 05 · TECHNICAL BREAKDOWN
+          </span>
+        </div>
+        <div style={{ display: 'flex', gap: 7, marginTop: 16, opacity: isOutgoingTransition ? 0 : 1 }}>
+          {stageOrder.map((stageName, index) => (
+            <div
+              key={stageName}
+              style={{
+                height: 3,
+                flex: 1,
+                borderRadius: 3,
+                background: index < stageNumber ? '#38bdf8' : 'rgba(148,163,184,0.22)',
+              }}
+            />
+          ))}
+        </div>
+
+        <div
+          style={{
+            color: '#f8fafc',
+            fontSize: isPortrait ? 38 : 34,
+            lineHeight: 1.1,
+            fontWeight: 900,
+            letterSpacing: '-0.03em',
+            marginTop: 16,
+            opacity: isOutgoingTransition ? 0 : 1,
+          }}
+        >
+          {heading}
+        </div>
+
+        <div
+          style={{
+            display: 'flex',
+            flex: 1,
+            minHeight: 0,
+            flexDirection: isPortrait ? 'column' : 'row',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: isPortrait ? 20 : 54,
+            transform: diagramTransform,
+          }}
+        >
+          <svg
+            viewBox="0 0 1200 620"
+            style={{
+              width: isPortrait ? '100%' : '76%',
+              height: isPortrait ? '72%' : '100%',
+              maxHeight: '100%',
+              overflow: 'visible',
+            }}
+          >
+            <defs>
+              <linearGradient id="pen-barrel" x1="0" x2="1" y1="0" y2="1">
+                <stop offset="0" stopColor="#2563eb" />
+                <stop offset="0.52" stopColor="#172554" />
+                <stop offset="1" stopColor="#0f172a" />
+              </linearGradient>
+              <linearGradient id="pen-metal" x1="0" x2="1" y1="0" y2="0">
+                <stop offset="0" stopColor="#64748b" />
+                <stop offset="0.45" stopColor="#f8fafc" />
+                <stop offset="1" stopColor="#94a3b8" />
+              </linearGradient>
+              <radialGradient id="pen-glow">
+                <stop offset="0" stopColor="#38bdf8" stopOpacity="0.2" />
+                <stop offset="1" stopColor="#38bdf8" stopOpacity="0" />
+              </radialGradient>
+              <radialGradient id="pen-ball-polish" cx="30%" cy="28%">
+                <stop offset="0" stopColor="#ffffff" />
+                <stop offset="0.28" stopColor="#cbd5e1" />
+                <stop offset="0.75" stopColor="#64748b" />
+                <stop offset="1" stopColor="#0f172a" />
+              </radialGradient>
+            </defs>
+            <circle cx="600" cy="285" r="270" fill="url(#pen-glow)" />
+
+            {(stage === 'overview' || stage === 'exploded') && (
+              <>
+                {penAssembly(stage === 'exploded')}
+                {stage === 'overview' ? (
+                  <>
+                    {callout('WRITING TIP', 112, 145, 322, 245, 0)}
+                    {callout('BARREL', 550, 152, 642, 214, 0.12)}
+                    {callout('CLIP', 896, 120, 858, 174, 0.24)}
+                    {callout('REFILL INSIDE', 668, 428, 690, 278, 0.36)}
+                  </>
+                ) : (
+                  <>
+                    {callout('TIP + BALL', 74, 158, 291 - spread * 1.2, 247, 0.18)}
+                    {callout('GRIP SECTION', 310, 185, 434 - spread * 0.35, 247, 0.28)}
+                    {callout('BARREL SHELL', 548, 145, 692 + spread * 0.42, 215, 0.38)}
+                    {callout('POCKET CLIP', 846, 60, 844 + spread * 0.78, 151 - spread * 0.58, 0.48)}
+                    {callout('CLICK BUTTON', 954, 195, 932 + spread * 1.17, 248, 0.58)}
+                    {callout('INK REFILL', 455, 478, 640, 335 + spread * 0.85, 0.68)}
+                  </>
+                )}
+              </>
+            )}
+
+            {stage === 'tip' && (
+              <>
+                <circle cx="600" cy="300" r={218 + Math.sin(localFrame / 8) * 5} fill="#0f1b33" stroke="#1e3a8a" strokeWidth="3" />
+                <circle cx="823" cy="300" r="88" fill="none" stroke="#38bdf8" strokeOpacity="0.24" strokeWidth="2" strokeDasharray="5 9" />
+                <path d="M230 240 L700 260 L800 300 L700 340 L230 360Z" fill="url(#pen-metal)" stroke="#e2e8f0" strokeWidth="4" />
+                <path d="M680 260 L820 275 L820 325 L680 340Z" fill="#334155" stroke="#cbd5e1" strokeWidth="3" />
+                <circle cx="823" cy="300" r="30" fill="#0f172a" stroke="#f8fafc" strokeWidth="6" />
+                <circle cx="823" cy="300" r="24" fill="url(#pen-ball-polish)" />
+                <ellipse cx={ballHighlightX} cy="289" rx="4" ry="8" fill="#fff" opacity="0.8" />
+                <path d={`M${823 + Math.cos(localFrame / 5) * 39} ${300 + Math.sin(localFrame / 5) * 39} A39 39 0 0 1 823 261`} fill="none" stroke="#38bdf8" strokeWidth="3" strokeLinecap="round" />
+                <path d={`M823 329 C804 ${345 + progress * 32} 804 ${365 + progress * 32} 823 ${376 + progress * 32} C842 ${365 + progress * 32} 842 ${345 + progress * 32} 823 329Z`} fill="#38bdf8" opacity={0.85 - progress * 0.3} />
+                {callout('ROLLING BALL', 820, 178, 823, 265, 0.12)}
+                {callout('METAL TIP', 362, 425, 575, 347, 0.28)}
+                {callout('INK FILM', 890, 444, 826, 382, 0.44)}
+              </>
+            )}
+
+            {stage === 'ink-flow' && (
+              <>
+                <rect x="205" y="242" width="780" height="74" rx="37" fill="#dbeafe" fillOpacity="0.12" stroke="#bfdbfe" strokeWidth="5" />
+                <rect x="236" y="263" width="700" height="32" rx="16" fill="#1e293b" />
+                <path d="M255 279 H890" fill="none" stroke="#38bdf8" strokeWidth="18" strokeLinecap="round" strokeDasharray="760" strokeDashoffset={inkDraw} />
+                <circle cx={inkParticleX} cy="279" r="14" fill="#7dd3fc" opacity="0.32" />
+                <circle cx={inkParticleX} cy="279" r="6" fill="#f0f9ff" />
+                <circle cx={inkParticleX - 56} cy="279" r="4" fill="#7dd3fc" opacity="0.8" />
+                <path d="M915 265 L940 279 L915 293Z" fill="#bae6fd" opacity={0.45 + Math.sin(localFrame / 4) * 0.3} />
+                <path d="M985 244 L1080 279 L985 314Z" fill="url(#pen-metal)" stroke="#e2e8f0" strokeWidth="4" />
+                <circle cx="1080" cy="279" r="8" fill="#0f172a" stroke="#f8fafc" strokeWidth="3" />
+                <path d="M255 370 H895" stroke="#334155" strokeWidth="2" strokeDasharray="8 12" />
+                {callout('INK RESERVOIR', 330, 182, 475, 242, 0.12)}
+                {callout('FLOW CHANNEL', 665, 420, inkParticleX, 293, 0.3)}
+                {callout('ROLLING BALL', 920, 180, 1080, 270, 0.48)}
+              </>
+            )}
+
+            {stage === 'writing' && (
+              <>
+                <rect x="160" y="365" width="900" height="150" rx="12" fill="#f8fafc" />
+                <path d="M210 420 H1010 M210 465 H1010" stroke="#dbeafe" strokeWidth="3" />
+                <path
+                  d="M284 309 C450 420 710 210 900 330"
+                  fill="none"
+                  stroke="#2563eb"
+                  strokeWidth="9"
+                  strokeLinecap="round"
+                  strokeDasharray="820"
+                  strokeDashoffset={writingLineDraw}
+                />
+                <g transform={`translate(${writingTipX - 284} ${writingTipY - 300})`}>
+                  <path d="M382 195 L918 315 L884 376 L348 256Z" fill="url(#pen-barrel)" stroke="#60a5fa" strokeWidth="4" />
+                  <path d="M348 256 L284 300 L366 308Z" fill="url(#pen-metal)" stroke="#e2e8f0" strokeWidth="3" />
+                  <circle cx="284" cy="300" r="9" fill="url(#pen-ball-polish)" stroke="#0f172a" strokeWidth="2" />
+                  <circle cx="284" cy="300" r="19" fill="none" stroke="#38bdf8" strokeOpacity={0.25 + Math.sin(localFrame / 4) * 0.15} strokeWidth="3" />
+                </g>
+                <circle cx={writingTipX} cy={writingTipY + 9} r="5" fill="#2563eb" />
+                {!isOutgoingTransition && (
+                  <text x="610" y="486" textAnchor="middle" fill="#1e3a8a" fontSize="20" fontWeight="800" letterSpacing="2">
+                    INK ON PAPER
+                  </text>
+                )}
+              </>
+            )}
+          </svg>
+
+          <div
+            style={{
+              width: isPortrait ? '100%' : '24%',
+              display: 'flex',
+              flexDirection: isPortrait ? 'row' : 'column',
+              flexWrap: isPortrait ? 'wrap' : 'nowrap',
+              gap: 12,
+              justifyContent: 'center',
+              opacity: isOutgoingTransition ? 0 : 1,
+            }}
+          >
+            {parts.map((part, index) => {
+              const isActive = index === activePartIndex;
+              const cardEntrance = spring({
+                frame: Math.max(0, localFrame - index * 3),
+                fps,
+                config: { damping: 16, stiffness: 120 },
+              });
+              return (
+                <div
+                  key={part}
+                  style={{
+                    flex: isPortrait ? '1 1 38%' : undefined,
+                    border: `1px solid ${isActive ? 'rgba(56,189,248,0.72)' : 'rgba(125,211,252,0.2)'}`,
+                    borderLeft: `4px solid ${isActive ? '#38bdf8' : '#334155'}`,
+                    borderRadius: 10,
+                    padding: isPortrait ? '12px 14px' : '14px 16px',
+                    background: isActive ? 'rgba(14,116,144,0.38)' : 'rgba(15,23,42,0.72)',
+                    color: isActive ? '#e0f2fe' : '#cbd5e1',
+                    fontSize: isPortrait ? 17 : 15,
+                    fontWeight: 800,
+                    letterSpacing: '0.1em',
+                    opacity: cardEntrance,
+                    transform: `translateY(${(1 - cardEntrance) * 12}px)`,
+                    boxShadow: isActive ? '0 0 24px rgba(56,189,248,0.14)' : 'none',
+                  }}
+                >
+                  {part}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        <div
+          style={{
+            borderLeft: '5px solid #38bdf8',
+            padding: '10px 0 10px 20px',
+            maxWidth: isPortrait ? '100%' : '78%',
+            color: '#f8fafc',
+            fontSize: isPortrait ? 27 : 29,
+            lineHeight: 1.28,
+            fontWeight: 700,
+            textShadow: '0 2px 12px rgba(0,0,0,0.6)',
+            opacity: isOutgoingTransition ? 0 : 1,
+          }}
+        >
+          {narrationCue}
+        </div>
+      </div>
+    </AbsoluteFill>
+  );
+};
+
 /**
  * Single Scene Layer Renderer: Handles both Motion Graphics compositions AND Full-Bleed Story Mode animated frames!
  */
@@ -1246,7 +1660,10 @@ const SceneLayer: React.FC<{
   fallbackAccent,
   fontFamily,
 }) => {
-  const colors = getSceneColors(scene, fallbackAccent);
+  const useUnifiedMotionStyle =
+    templateStyle === 'motion-graphics' &&
+    Boolean(scene.imageUrl || scene.remotionVisual?.type === 'pen-explainer');
+  const colors = getSceneColors(scene, fallbackAccent, useUnifiedMotionStyle);
   const pattern = scene.canvas?.pattern || 'none';
   const requestedFallbackArtwork = scene.canvas?.backdropArtwork || 'abstract-waves';
   const storyFallbackArtwork = [
@@ -1260,18 +1677,35 @@ const SceneLayer: React.FC<{
     : requestedFallbackArtwork;
   const cameraType = scene.decorations?.cameraMotion || (templateStyle === 'story-mode' ? 'slow-zoom-in' : 'push');
   const progress = Math.min(1, Math.max(0, localFrame / Math.max(1, sceneDuration)));
+  const labelReveal = spring({ frame: localFrame, fps, config: { damping: 18, stiffness: 150 } });
+
+  if (scene.remotionVisual?.type === 'pen-explainer') {
+    return (
+      <PenExplainerVisual
+        stage={scene.remotionVisual.stage}
+        heading={scene.remotionVisual.heading}
+        narrationCue={scene.narrationCue || ''}
+        cameraMotion={scene.decorations?.cameraMotion}
+        localFrame={localFrame}
+        sceneDuration={sceneDuration}
+        fps={fps}
+        isPortrait={isPortrait}
+        isOutgoingTransition={isOutgoingTransition}
+      />
+    );
+  }
 
   let cameraTransform = 'scale(1)';
   if (cameraType === 'push' || cameraType === 'slow-zoom-in') {
-    cameraTransform = `scale(${1 + progress * 0.08})`;
+    cameraTransform = `scale(${1 + progress * 0.16})`;
   } else if (cameraType === 'pull' || cameraType === 'slow-zoom-out') {
-    cameraTransform = `scale(${1.09 - progress * 0.08})`;
+    cameraTransform = `scale(${1.16 - progress * 0.16})`;
   } else if (cameraType === 'pan-left') {
-    cameraTransform = `scale(1.07) translateX(${18 - progress * 36}px)`;
+    cameraTransform = `scale(1.12) translateX(${42 - progress * 84}px)`;
   } else if (cameraType === 'pan-right') {
-    cameraTransform = `scale(1.07) translateX(${-18 + progress * 36}px)`;
+    cameraTransform = `scale(1.12) translateX(${-42 + progress * 84}px)`;
   } else if (cameraType === 'drift' || cameraType === 'gentle-drift') {
-    cameraTransform = `scale(1.05) translate(${Math.sin(progress * Math.PI) * 10}px, ${Math.cos(progress * Math.PI) * -6}px)`;
+    cameraTransform = `scale(1.08) translate(${Math.sin(progress * Math.PI) * 18}px, ${Math.cos(progress * Math.PI) * -12}px)`;
   }
 
   // Story scenes use generated keyframes or clips, with a non-character fallback if generation is unavailable.
@@ -1344,6 +1778,7 @@ const SceneLayer: React.FC<{
   // MOTION GRAPHICS LAYER
   const layout = scene.layout || 'centered';
   const isLeftAligned = !isPortrait && (layout === 'bubble-stage' || layout === 'editorial-offset' || layout === 'split-left');
+  const renderedElements: VisualElement[] = scene.imageUrl ? [] : scene.elements || [];
 
   return (
     <AbsoluteFill
@@ -1354,7 +1789,27 @@ const SceneLayer: React.FC<{
         overflow: 'hidden',
       }}
     >
-      {(scene.canvas?.backdropArtwork || scene.canvas?.mode === 'blur-backdrop') && (
+      {scene.imageUrl && (
+        <AbsoluteFill style={{ pointerEvents: 'none' }}>
+          <AbsoluteFill style={{ transform: cameraTransform }}>
+            <Img
+              src={scene.imageUrl}
+              style={{
+                width: '100%',
+                height: '100%',
+                objectFit: 'cover',
+              }}
+            />
+          </AbsoluteFill>
+          <AbsoluteFill
+            style={{
+              background: 'linear-gradient(180deg, rgba(5,10,20,0.16), rgba(5,10,20,0.04) 42%, rgba(5,10,20,0.48))',
+            }}
+          />
+        </AbsoluteFill>
+      )}
+
+      {!scene.imageUrl && (scene.canvas?.backdropArtwork || scene.canvas?.mode === 'blur-backdrop') && (
         <AbsoluteFill
           style={{
             display: 'flex',
@@ -1397,6 +1852,46 @@ const SceneLayer: React.FC<{
         />
       )}
 
+      {scene.visualLabel && !isOutgoingTransition && (
+        <div
+          style={{
+            position: 'absolute',
+            top: isPortrait ? '7%' : 48,
+            left: isPortrait ? 36 : 64,
+            zIndex: 20,
+            maxWidth: isPortrait ? '76%' : '48%',
+            padding: '12px 20px 14px',
+            overflow: 'hidden',
+            color: '#fff',
+            background: 'rgba(7, 12, 22, 0.78)',
+            border: `1px solid ${colors.accentColor}88`,
+            borderLeft: `5px solid ${colors.accentColor}`,
+            borderRadius: 8,
+            boxShadow: '0 12px 36px rgba(0, 0, 0, 0.32)',
+            backdropFilter: 'blur(10px)',
+            opacity: labelReveal,
+            transform: `translateX(${(1 - labelReveal) * -28}px)`,
+            fontSize: isPortrait ? 24 : 20,
+            fontWeight: 800,
+            letterSpacing: '0.08em',
+            lineHeight: 1.2,
+            textTransform: 'uppercase',
+          }}
+        >
+          {scene.visualLabel}
+          <div
+            style={{
+              position: 'absolute',
+              left: 0,
+              bottom: 0,
+              width: `${progress * 100}%`,
+              height: 3,
+              background: colors.accentColor,
+            }}
+          />
+        </div>
+      )}
+
       <AbsoluteFill
         style={{
           transform: cameraTransform,
@@ -1410,7 +1905,7 @@ const SceneLayer: React.FC<{
           ...scene.containerStyle,
         }}
       >
-        {(scene.elements || []).map((el, idx) => (
+        {renderedElements.map((el, idx) => (
           <React.Fragment key={idx}>
             {renderElement(el, localFrame, fps, isPortrait, colors)}
           </React.Fragment>
@@ -1576,6 +2071,7 @@ export const FreeformVideoCanvas: React.FC<FreeformVideoProps> = ({
   const { fps, durationInFrames, width, height } = useVideoConfig();
   const isPortrait = height > width;
   const palette = colorPalette && colorPalette.length > 0 ? colorPalette : PALETTE_FALLBACK;
+  const globalAccent = globalStyle?.primaryColor || palette[0];
 
   const safeScenes = scenes && scenes.length > 0 ? scenes : defaultFreeformProps.scenes;
   const totalScenes = safeScenes.length;
@@ -1603,16 +2099,27 @@ export const FreeformVideoCanvas: React.FC<FreeformVideoProps> = ({
   const currentWindow = sceneWindows[activeIndex];
   const activeScene = safeScenes[activeIndex];
   const sceneLocalFrame = frame - currentWindow.start;
-  const activeColors = getSceneColors(activeScene, palette[activeIndex % palette.length]);
-
   const prevScene = activeIndex > 0 ? safeScenes[activeIndex - 1] : null;
   const prevWindow = activeIndex > 0 ? sceneWindows[activeIndex - 1] : null;
-  const defaultTransType: TransitionType = templateStyle === 'story-mode' ? 'cross-dissolve' : 'curtain-wipe-left';
+  const activeSceneUsesUnifiedStyle =
+    templateStyle === 'motion-graphics' &&
+    Boolean(activeScene.imageUrl || activeScene.remotionVisual?.type === 'pen-explainer');
+  const activeColors = getSceneColors(activeScene, globalAccent, activeSceneUsesUnifiedStyle);
+  const defaultTransType: TransitionType = 'cross-dissolve';
   const transDur = Math.min(activeScene.transition?.durationFrames || 16, Math.floor(currentWindow.duration / 2));
   const isTransitioning = Boolean(prevScene && sceneLocalFrame < transDur);
   const tRaw = isTransitioning ? sceneLocalFrame / Math.max(1, transDur) : 1;
   const tEased = isTransitioning ? 1 - Math.pow(1 - tRaw, 3) : 1;
-  const tType: TransitionType = activeScene.transition?.type || defaultTransType;
+  const useContinuousTransition =
+    templateStyle === 'motion-graphics' &&
+    Boolean(
+      (activeScene.imageUrl && prevScene?.imageUrl) ||
+      (activeScene.remotionVisual?.type === 'pen-explainer' &&
+        prevScene?.remotionVisual?.type === 'pen-explainer')
+    );
+  const tType: TransitionType = useContinuousTransition
+    ? 'cross-dissolve'
+    : activeScene.transition?.type || defaultTransType;
   const tColor = activeScene.transition?.color || activeColors.accentColor;
 
   let outgoingStyle: React.CSSProperties = {};
@@ -1705,6 +2212,10 @@ export const FreeformVideoCanvas: React.FC<FreeformVideoProps> = ({
         break;
 
       case 'cross-dissolve':
+        outgoingStyle = { opacity: 1 - tRaw };
+        incomingStyle = { opacity: tRaw };
+        break;
+
       default:
         incomingStyle = { opacity: tRaw };
         break;
@@ -1730,7 +2241,7 @@ export const FreeformVideoCanvas: React.FC<FreeformVideoProps> = ({
             isPortrait={isPortrait}
             isOutgoingTransition={true}
             templateStyle={templateStyle}
-            fallbackAccent={palette[(activeIndex - 1) % palette.length]}
+            fallbackAccent={globalAccent}
             fontFamily={globalStyle?.fontFamily}
           />
         </AbsoluteFill>
@@ -1746,7 +2257,7 @@ export const FreeformVideoCanvas: React.FC<FreeformVideoProps> = ({
           isPortrait={isPortrait}
           isOutgoingTransition={false}
           templateStyle={templateStyle}
-          fallbackAccent={palette[activeIndex % palette.length]}
+          fallbackAccent={globalAccent}
           fontFamily={globalStyle?.fontFamily}
         />
       </AbsoluteFill>
@@ -1763,9 +2274,9 @@ export const FreeformVideoCanvas: React.FC<FreeformVideoProps> = ({
           />
         ) : (
           <DynamicKineticSubtitles
-            text={subtitles}
-            frame={frame}
-            durationInFrames={durationInFrames}
+            text={activeScene.narrationCue !== undefined ? activeScene.narrationCue : subtitles}
+            frame={activeScene.narrationCue !== undefined ? sceneLocalFrame : frame}
+            durationInFrames={activeScene.narrationCue !== undefined ? currentWindow.duration : durationInFrames}
             accentColor={activeColors.accentColor}
             isLightScene={activeColors.light}
             isPortrait={isPortrait}

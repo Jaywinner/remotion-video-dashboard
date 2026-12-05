@@ -2,6 +2,10 @@ import React, { useEffect, useRef, useState } from 'react';
 
 const STORAGE_KEY = 'remotion_studio_gemini_key';
 const RESUME_JOB_STORAGE_KEY = 'remotion_studio_story_resume_job';
+const IMAGE_PROVIDER_STORAGE_KEY = 'remotion_studio_image_provider';
+const VOICEOVER_PROVIDER_STORAGE_KEY = 'remotion_studio_voiceover_provider';
+const CLOUDFLARE_ACCOUNT_STORAGE_KEY = 'remotion_studio_cloudflare_account';
+const CLOUDFLARE_TOKEN_STORAGE_KEY = 'remotion_studio_cloudflare_token';
 
 function nowTime() {
   return new Date().toLocaleTimeString([], { hour12: false });
@@ -35,6 +39,21 @@ export default function App() {
   const [apiKey, setApiKey] = useState(() => localStorage.getItem(STORAGE_KEY) || '');
   const [showKey, setShowKey] = useState(false);
   const [keyStatus, setKeyStatus] = useState({ state: 'idle', message: '' });
+  const [imageProvider, setImageProvider] = useState(
+    () => sessionStorage.getItem(IMAGE_PROVIDER_STORAGE_KEY) || 'hybrid'
+  );
+  const [voiceoverProvider, setVoiceoverProvider] = useState(
+    () => sessionStorage.getItem(VOICEOVER_PROVIDER_STORAGE_KEY) || 'hybrid'
+  );
+  const [hybridGeminiImageCount, setHybridGeminiImageCount] = useState(2);
+  const [cloudflareAccountId, setCloudflareAccountId] = useState(
+    () => sessionStorage.getItem(CLOUDFLARE_ACCOUNT_STORAGE_KEY) || ''
+  );
+  const [cloudflareApiToken, setCloudflareApiToken] = useState(
+    () => sessionStorage.getItem(CLOUDFLARE_TOKEN_STORAGE_KEY) || ''
+  );
+  const [showCloudflareToken, setShowCloudflareToken] = useState(false);
+  const [cloudflareStatus, setCloudflareStatus] = useState({ state: 'idle', message: '' });
 
   // Creative Prompt State
   const [prompt, setPrompt] = useState(
@@ -55,6 +74,8 @@ export default function App() {
   // Reviewed / Extracted Plan State
   const [directorPlan, setDirectorPlan] = useState(null);
   const [analyzedPrompt, setAnalyzedPrompt] = useState('');
+  const hasCurrentLocalRemotionPlan =
+    directorPlan?.visualEngine === 'remotion-local' && analyzedPrompt === prompt.trim();
   const [isPlanning, setIsPlanning] = useState(false);
   const [editedVoiceoverScript, setEditedVoiceoverScript] = useState('');
   const [remixVideoTitle, setRemixVideoTitle] = useState('');
@@ -88,6 +109,7 @@ export default function App() {
 
   const eventSourceRef = useRef(null);
   const verifyAbortRef = useRef(null);
+  const cloudflareVerifyAbortRef = useRef(null);
   const audioInputRef = useRef(null);
   const videoInputRef = useRef(null);
 
@@ -100,6 +122,17 @@ export default function App() {
   }, [apiKey]);
 
   useEffect(() => {
+    sessionStorage.setItem(IMAGE_PROVIDER_STORAGE_KEY, imageProvider);
+    sessionStorage.setItem(VOICEOVER_PROVIDER_STORAGE_KEY, voiceoverProvider);
+    sessionStorage.setItem(CLOUDFLARE_ACCOUNT_STORAGE_KEY, cloudflareAccountId);
+    sessionStorage.setItem(CLOUDFLARE_TOKEN_STORAGE_KEY, cloudflareApiToken);
+  }, [imageProvider, voiceoverProvider, cloudflareAccountId, cloudflareApiToken]);
+
+  useEffect(() => {
+    localStorage.removeItem('remotion_studio_openai_key');
+    localStorage.removeItem('remotion_studio_provider_mode');
+    localStorage.removeItem('remotion_studio_story_resume_provider_mode');
+
     fetch('/api/audio-tracks')
       .then((res) => res.json())
       .then((data) => {
@@ -126,6 +159,7 @@ export default function App() {
     return () => {
       eventSourceRef.current?.close();
       verifyAbortRef.current?.abort();
+      cloudflareVerifyAbortRef.current?.abort();
     };
   }, []);
 
@@ -174,6 +208,49 @@ export default function App() {
           : err.message;
       setKeyStatus({ state: 'invalid', message: errMsg });
       addLog(`Key check error: ${errMsg}`, 'err');
+      return false;
+    }
+  }
+
+  async function verifyCloudflareConnection() {
+    if (!cloudflareAccountId.trim() || !cloudflareApiToken.trim()) {
+      const message = 'Enter your Cloudflare Account ID and API token first.';
+      setCloudflareStatus({ state: 'invalid', message });
+      return false;
+    }
+
+    cloudflareVerifyAbortRef.current?.abort();
+    const controller = new AbortController();
+    cloudflareVerifyAbortRef.current = controller;
+    const timeoutId = setTimeout(() => controller.abort(), 15000);
+    setCloudflareStatus({ state: 'checking', message: 'Checking Cloudflare access...' });
+
+    try {
+      const res = await fetch('/api/verify-cloudflare', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          cloudflareAccountId: cloudflareAccountId.trim(),
+          cloudflareApiToken: cloudflareApiToken.trim(),
+        }),
+        signal: controller.signal,
+      });
+      clearTimeout(timeoutId);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.valid) {
+        const message = data.error || `Cloudflare check failed (HTTP ${res.status}).`;
+        setCloudflareStatus({ state: 'invalid', message });
+        return false;
+      }
+
+      setCloudflareStatus({ state: 'valid', message: data.message });
+      return true;
+    } catch (err) {
+      clearTimeout(timeoutId);
+      const message = err.name === 'AbortError'
+        ? 'Timed out checking Cloudflare. Check your connection and try again.'
+        : err.message;
+      setCloudflareStatus({ state: 'invalid', message });
       return false;
     }
   }
@@ -268,10 +345,6 @@ export default function App() {
 
   // AI Director: Parse Prompt, Extract Voiceover Speech, & Analyze Background Audio
   async function handleAnalyzePrompt() {
-    if (!apiKey.trim()) {
-      setError('Please paste and verify your Gemini API key first.');
-      return;
-    }
     if (!prompt.trim()) {
       setError('Please enter your video idea or direction first.');
       return;
@@ -279,7 +352,15 @@ export default function App() {
 
     setIsPlanning(true);
     setError('');
-    addLog('AI Director: Reading prompt, analyzing speech, composing background audio & designing scenes...');
+    addLog(
+      `AI Director: Planning with ${
+        imageProvider === 'hybrid'
+          ? 'Hybrid (Cloudflare planning + Gemini backup)'
+          : imageProvider === 'cloudflare'
+            ? 'Cloudflare Workers AI'
+            : 'Gemini'
+      }...`
+    );
 
     try {
       const res = await fetch('/api/direct-prompt', {
@@ -287,6 +368,9 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           apiKey: apiKey.trim(),
+          imageProvider,
+          cloudflareAccountId: cloudflareAccountId.trim(),
+          cloudflareApiToken: cloudflareApiToken.trim(),
           prompt: prompt.trim(),
           durationSeconds: Number(durationSeconds),
           isLongform: durationMode === 'long',
@@ -305,13 +389,23 @@ export default function App() {
       setAnalyzedPrompt(prompt.trim());
       setEditedVoiceoverScript(data.plan.voiceoverScript || '');
       setRemixVideoTitle(data.plan.title || '');
+      if (data.plan.suggestedDurationSeconds) {
+        setDurationSeconds(Number(data.plan.suggestedDurationSeconds));
+      }
       if (data.plan.suggestedVoice) setSelectedVoice(data.plan.suggestedVoice);
       if (data.plan.suggestedTone) setVoiceStyle(data.plan.suggestedTone);
       if (data.plan.soundDesign?.matchedTrack?.id) {
         setSelectedTrackId(data.plan.soundDesign.matchedTrack.id);
       }
 
-      addLog(`✓ Analysis complete: Speech, background audio & visual scenes ready!`, 'ok');
+      addLog(
+        data.plan.visualEngine === 'remotion-local'
+          ? '✓ Animated Remotion exploded-view plan ready. Choose a narration provider if you want spoken audio.'
+          : templateStyle === 'story-mode'
+            ? '✓ Analysis complete: Speech, background audio & visual scenes ready!'
+            : '✓ AI plan ready: scene-specific visuals, Remotion motion, narration, and subtitles.',
+        'ok'
+      );
     } catch (err) {
       setError(err.message);
       addLog(`Director error: ${err.message}`, 'err');
@@ -388,25 +482,51 @@ export default function App() {
     setProgress(0);
     setProgressMessage('');
 
-    if (!apiKey.trim()) {
-      setError('Enter your Gemini API key above to generate AI videos and voiceovers.');
+    let planToSend = directorPlan && analyzedPrompt === prompt.trim() ? directorPlan : null;
+    const usesLocalRemotion = planToSend?.visualEngine === 'remotion-local';
+    const shouldGenerateAiVisuals =
+      templateStyle === 'story-mode' || (!usesLocalRemotion && includeAiVisuals);
+    const hasGeminiKey = Boolean(apiKey.trim());
+    const hasCloudflareCreds = Boolean(cloudflareAccountId.trim() && cloudflareApiToken.trim());
+    const needsCloudflare =
+      (imageProvider === 'cloudflare' &&
+        (!planToSend?.voiceoverScript || (shouldGenerateAiVisuals && !usesLocalRemotion))) ||
+      voiceoverProvider === 'cloudflare';
+
+    if (
+      imageProvider === 'gemini' &&
+      !hasGeminiKey &&
+      (!planToSend || shouldGenerateAiVisuals || voiceoverProvider === 'gemini')
+    ) {
+      setError('Enter a Gemini API key, or switch AI Provider to Hybrid or Cloudflare.');
       return;
     }
-    if (keyStatus.state !== 'valid') {
-      const ok = await verifyApiKey(apiKey);
-      if (!ok) {
-        setError('Your Gemini API key failed verification. Check the log below.');
-        return;
-      }
+    if (imageProvider === 'hybrid' && !hasGeminiKey && !hasCloudflareCreds) {
+      setError('Enter your Gemini API key and/or Cloudflare credentials for Hybrid mode.');
+      return;
     }
-
+    if (voiceoverProvider === 'gemini' && !hasGeminiKey) {
+      setError('Enter a Gemini API key for spoken narration, or choose Hybrid, Cloudflare Aura, or captions only.');
+      return;
+    }
+    if (voiceoverProvider === 'hybrid' && !hasGeminiKey && !hasCloudflareCreds) {
+      setError('Enter a Gemini API key or Cloudflare credentials for Hybrid narration.');
+      return;
+    }
+    if (needsCloudflare && !hasCloudflareCreds) {
+      setError('Enter your Cloudflare Account ID and API token for Workers AI.');
+      return;
+    }
+    if ((needsCloudflare || (imageProvider === 'hybrid' && hasCloudflareCreds)) && cloudflareStatus.state !== 'valid') {
+      setError('Verify your Cloudflare connection before generating visuals.');
+      return;
+    }
     setIsGenerating(true);
     setProgress(2);
     setProgressMessage('Initializing production pipeline...');
     addLog('Starting video generation...');
 
     try {
-      let planToSend = directorPlan && analyzedPrompt === prompt.trim() ? directorPlan : null;
       if (planToSend) {
         planToSend = {
           ...planToSend,
@@ -416,11 +536,22 @@ export default function App() {
         };
       }
 
+      const sendCloudflareCreds =
+        hasCloudflareCreds &&
+        (imageProvider === 'cloudflare' ||
+          imageProvider === 'hybrid' ||
+          voiceoverProvider === 'cloudflare' ||
+          voiceoverProvider === 'hybrid');
       const payload = {
         mode: durationMode === 'long' ? 'longform' : 'prompt',
         templateStyle,
         aspectRatio,
-        includeAiVisuals: templateStyle === 'story-mode' || includeAiVisuals,
+        includeAiVisuals: shouldGenerateAiVisuals,
+        imageProvider,
+        voiceoverProvider,
+        hybridGeminiImageCount: Number(hybridGeminiImageCount) || 2,
+        cloudflareAccountId: sendCloudflareCreds ? cloudflareAccountId.trim() : '',
+        cloudflareApiToken: sendCloudflareCreds ? cloudflareApiToken.trim() : '',
         apiKey: apiKey.trim(),
         prompt: prompt.trim(),
         durationSeconds: Number(durationSeconds),
@@ -469,11 +600,26 @@ export default function App() {
 
   async function handleContinueStoryJob() {
     if (!resumeJobId) return;
-    if (!apiKey.trim()) {
-      setError('Enter your Gemini API key to continue the saved Story Mode job.');
+    const hasGeminiKey = Boolean(apiKey.trim());
+    const hasCloudflareCreds = Boolean(cloudflareAccountId.trim() && cloudflareApiToken.trim());
+    if (
+      (imageProvider === 'gemini' || voiceoverProvider === 'gemini') &&
+      !hasGeminiKey
+    ) {
+      setError('Enter your Gemini API key to continue this saved job.');
       return;
     }
-
+    if (
+      (imageProvider === 'cloudflare' || voiceoverProvider === 'cloudflare') &&
+      (!hasCloudflareCreds || cloudflareStatus.state !== 'valid')
+    ) {
+      setError('Verify your Cloudflare connection to continue this saved job.');
+      return;
+    }
+    if (imageProvider === 'hybrid' && !hasGeminiKey && !hasCloudflareCreds) {
+      setError('Enter Gemini and/or Cloudflare credentials to continue this saved job.');
+      return;
+    }
     setError('');
     setProgressMessage('Loading the saved Story Mode checkpoint...');
     setIsGenerating(true);
@@ -481,7 +627,11 @@ export default function App() {
       const res = await fetch(`/api/jobs/${resumeJobId}/continue`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ apiKey: apiKey.trim() }),
+        body: JSON.stringify({
+          apiKey: apiKey.trim(),
+          cloudflareAccountId: cloudflareAccountId.trim(),
+          cloudflareApiToken: cloudflareApiToken.trim(),
+        }),
       });
       const data = await res.json();
       if (!res.ok || !data.jobId) {
@@ -658,7 +808,7 @@ export default function App() {
         <div>
           <h1>AI Creative Video Studio</h1>
           <p className="studio-subtitle">
-            Natural prompt understanding, Gemini 3.8 Flash TTS speech, AI background audio composition, and instant video remixing.
+            Gemini story direction and narration, Cloudflare visuals, Remotion animation and editing.
           </p>
         </div>
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
@@ -696,9 +846,8 @@ export default function App() {
           {/* TAB 1: CREATIVE STUDIO GENERATOR */}
           {activeTab === 'generator' && (
             <form onSubmit={handleSubmit}>
-              {/* API Key */}
               <div className="field">
-                <label htmlFor="gemini-api-key">Gemini API Key</label>
+                <label htmlFor="gemini-api-key">Gemini API Key (optional with Cloudflare)</label>
                 <div className="key-row">
                   <input
                     id="gemini-api-key"
@@ -726,6 +875,106 @@ export default function App() {
                 </div>
                 {keyStatus.state === 'valid' && <span className="key-status valid">✓ {keyStatus.message}</span>}
                 {keyStatus.state === 'invalid' && <span className="key-status invalid">✕ {keyStatus.message}</span>}
+                <div className="hint">Hybrid uses Gemini for spoken narration and 1–2 key images while Cloudflare handles planning and the rest of the visuals—if either runs out of quota, the other takes over.</div>
+              </div>
+
+              <div className="field">
+                <label htmlFor="image-provider">AI Generation Provider</label>
+                <select
+                  id="image-provider"
+                  value={imageProvider}
+                  onChange={(e) => setImageProvider(e.target.value)}
+                >
+                  <option value="hybrid">Hybrid: Gemini (voice + 1–2 images) + Cloudflare (planning + rest + backup)</option>
+                  <option value="cloudflare">Cloudflare Workers AI (planning + FLUX visuals)</option>
+                  <option value="gemini">Gemini (planning + image generation)</option>
+                </select>
+                {imageProvider === 'hybrid' && (
+                  <div style={{ marginTop: 8 }}>
+                    <label htmlFor="hybrid-gemini-count">Gemini images per video (Cloudflare generates the rest)</label>
+                    <select
+                      id="hybrid-gemini-count"
+                      value={hybridGeminiImageCount}
+                      onChange={(e) => setHybridGeminiImageCount(Number(e.target.value))}
+                    >
+                      <option value={1}>1 Gemini key image + Cloudflare FLUX for remaining cuts</option>
+                      <option value={2}>2 Gemini key images + Cloudflare FLUX for remaining cuts</option>
+                    </select>
+                  </div>
+                )}
+                {(imageProvider === 'cloudflare' || imageProvider === 'hybrid' || voiceoverProvider === 'cloudflare' || voiceoverProvider === 'hybrid') && (
+                  <>
+                    <label htmlFor="cloudflare-account-id">Cloudflare Account ID</label>
+                    <input
+                      id="cloudflare-account-id"
+                      type="text"
+                      value={cloudflareAccountId}
+                      onChange={(e) => {
+                        setCloudflareAccountId(e.target.value);
+                        setCloudflareStatus({ state: 'idle', message: '' });
+                      }}
+                      placeholder="Cloudflare account ID"
+                      autoComplete="off"
+                      spellCheck={false}
+                    />
+                    <label htmlFor="cloudflare-api-token">Cloudflare API Token</label>
+                    <div className="key-row">
+                      <input
+                        id="cloudflare-api-token"
+                        type={showCloudflareToken ? 'text' : 'password'}
+                        value={cloudflareApiToken}
+                        onChange={(e) => {
+                          setCloudflareApiToken(e.target.value);
+                          setCloudflareStatus({ state: 'idle', message: '' });
+                        }}
+                        placeholder="Token with Workers AI Read and Edit permissions"
+                        autoComplete="off"
+                        spellCheck={false}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-ghost"
+                        onClick={() => setShowCloudflareToken((visible) => !visible)}
+                      >
+                        {showCloudflareToken ? 'Hide' : 'Show'}
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      onClick={verifyCloudflareConnection}
+                      disabled={cloudflareStatus.state === 'checking'}
+                    >
+                      {cloudflareStatus.state === 'checking' ? 'Checking...' : 'Verify Cloudflare connection'}
+                    </button>
+                    {cloudflareStatus.state === 'valid' && (
+                      <span className="key-status valid">✓ {cloudflareStatus.message}</span>
+                    )}
+                    {cloudflareStatus.state === 'invalid' && (
+                      <span className="key-status invalid">✕ {cloudflareStatus.message}</span>
+                    )}
+                    <span className="hint">
+                      Verification does not run generation. Cloudflare handles planning (Llama 3.1), FLUX images, and Aura backup narration; Remotion compiles and animates the final MP4 video.{' '}
+                      <a href="https://developers.cloudflare.com/workers-ai/get-started/rest-api/" target="_blank" rel="noreferrer">
+                        Get your Account ID and API token
+                      </a>
+                    </span>
+                  </>
+                )}
+                <label htmlFor="voiceover-provider">Spoken narration</label>
+                <select
+                  id="voiceover-provider"
+                  value={voiceoverProvider}
+                  onChange={(e) => setVoiceoverProvider(e.target.value)}
+                >
+                  <option value="hybrid">Hybrid: Gemini Voice (primary) + Cloudflare Aura (auto-backup)</option>
+                  <option value="gemini">Gemini TTS (requires Gemini key)</option>
+                  <option value="cloudflare">Cloudflare Aura TTS (paid)</option>
+                  <option value="captions">Captions only (no generated speech)</option>
+                </select>
+                {(voiceoverProvider === 'cloudflare' || voiceoverProvider === 'hybrid') && (
+                  <span className="hint">Cloudflare Aura is billed at $0.015 per 1,000 characters when used (in Hybrid mode it only runs if Gemini voiceover is unavailable).</span>
+                )}
               </div>
 
               {/* Video Style Template Selector (Pick BEFORE AI Analyze / Generate) */}
@@ -739,7 +988,7 @@ export default function App() {
                   >
                     <span className="template-card-title">🎨 Motion Graphics</span>
                     <span className="template-card-desc">
-                      Editorial typography, geometric wipes, animated characters & AI imagery
+                      One clear visual per cut, with motion, transitions, labels, and captions in sync
                     </span>
                   </button>
 
@@ -776,15 +1025,37 @@ export default function App() {
                   <label className="ai-visuals-check">
                     <input
                       type="checkbox"
-                      checked={templateStyle === 'story-mode' || includeAiVisuals}
-                      disabled={templateStyle === 'story-mode'}
+                      checked={templateStyle === 'story-mode' || hasCurrentLocalRemotionPlan || includeAiVisuals}
+                      disabled={templateStyle === 'story-mode' || hasCurrentLocalRemotionPlan}
                       onChange={(e) => setIncludeAiVisuals(e.target.checked)}
                     />
-                    ✨ {templateStyle === 'story-mode' ? 'Generate Mixed Story Media' : 'Generate AI Images & Characters'}
+                    {hasCurrentLocalRemotionPlan
+                      ? '🎬 One visual source: Remotion pen animation'
+                      : templateStyle === 'story-mode'
+                      ? 'Generate Story Scenes'
+                        : imageProvider === 'cloudflare' || imageProvider === 'hybrid'
+                          ? 'Use one generated scene image per cut'
+                          : 'Use generated scene images (up to 3 key scenes)'}
                   </label>
+                  {hasCurrentLocalRemotionPlan && (
+                    <span className="hint" style={{ fontSize: '0.72rem' }}>
+                      The same Remotion-drawn pen, exploded parts, labels, and motion stay together through every beat. Separate generated pen images are disabled because their geometry can conflict with the animation. Gemini can add spoken narration; synchronized subtitles remain.
+                    </span>
+                  )}
+                  {templateStyle === 'motion-graphics' && !hasCurrentLocalRemotionPlan && (
+                    <span className="hint" style={{ fontSize: '0.72rem' }}>
+                      {includeAiVisuals
+                        ? imageProvider === 'hybrid'
+                          ? `Hybrid mode uses Gemini for up to ${hybridGeminiImageCount} key scene image(s) + voiceover, and Cloudflare FLUX for remaining cuts (with automatic fallback if either hits quota); Remotion animates the final MP4.`
+                          : imageProvider === 'cloudflare'
+                            ? `Each cut uses one FLUX image as its subject visual. Remotion adds camera movement, restrained scene labels, transitions, and synchronized subtitles; narration uses ${voiceoverProvider === 'cloudflare' ? 'Cloudflare Aura' : voiceoverProvider === 'gemini' ? 'Gemini' : 'no generated speech'}.`
+                            : `Each cut uses one generated image as its subject visual. Remotion adds camera movement, restrained scene labels, transitions, and synchronized subtitles; narration uses ${voiceoverProvider === 'cloudflare' ? 'Cloudflare Aura' : voiceoverProvider === 'gemini' ? 'Gemini' : 'no generated speech'}.`
+                        : `AI images are off. Remotion will animate the planned motion-graphics scenes with subtitles; narration uses ${voiceoverProvider === 'cloudflare' ? 'Cloudflare Aura' : voiceoverProvider === 'gemini' ? 'Gemini' : 'no generated speech'}.`}
+                    </span>
+                  )}
                   {templateStyle === 'story-mode' && (
                     <span className="hint" style={{ fontSize: '0.72rem' }}>
-                      Required for Story Mode. If the image or video provider is out of quota, the job will stop instead of rendering placeholder art.
+                      Short stories use 4–5 distinct {imageProvider === 'hybrid' ? 'Gemini (1–2 key) + Cloudflare FLUX' : imageProvider === 'cloudflare' ? 'Cloudflare FLUX' : 'Gemini'} scene visuals. Remotion compiles & animates the video{imageProvider === 'hybrid' ? ' (with Cloudflare/Remotion motion keeping every cut moving even if Gemini video quota runs out)' : imageProvider === 'cloudflare' ? '; Cloudflare mode uses FLUX stills + Remotion motion' : ''}. Failed work can continue from its saved checkpoint.
                     </span>
                   )}
                 </div>
@@ -803,7 +1074,7 @@ export default function App() {
                 />
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 }}>
                   <span className="hint">
-                    Type instructions, ideas, or exact speech in quotes — the AI isolates the spoken words and composes background audio.
+                    Type instructions, ideas, or exact speech in quotes. Analyze & Review first if you want to inspect the plan; Generate reuses it instead of requesting a second plan.
                   </span>
                   <button
                     type="button"
@@ -832,7 +1103,11 @@ export default function App() {
                     <div className="storyboard-box">
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
                         <strong>🎬 Visual Storyboard & Cinematography Arc</strong>
-                        <span className="badge-tag" style={{ background: 'rgba(56,189,248,0.2)', color: '#38bdf8' }}>AI Directed</span>
+                        <span className="badge-tag" style={{ background: 'rgba(56,189,248,0.2)', color: '#38bdf8' }}>
+                          {directorPlan.visualEngine === 'remotion-local'
+                            ? 'Single Remotion visual system'
+                            : 'AI Directed'}
+                        </span>
                       </div>
                       <textarea
                         className="script-editor-box"
@@ -845,7 +1120,7 @@ export default function App() {
                     </div>
                   )}
 
-                  {/* Story visual direction follows locations, objects, and motifs before cast. */}
+                  {/* Story visual direction follows locations, objects, and motifs. */}
                   {(directorPlan.templateStyle || templateStyle) === 'story-mode' && (
                     <div className="character-bible-box">
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -888,33 +1163,6 @@ export default function App() {
                         }
                         placeholder="Recurring visual motifs (separate with commas)"
                       />
-                      {Array.isArray(directorPlan.recurringCharacters) && directorPlan.recurringCharacters.length > 0 && (
-                        <div style={{ marginTop: 8 }}>
-                          <div style={{ fontSize: '0.72rem', color: '#cbd5e1', marginBottom: 5 }}>
-                            Recurring cast references · used for consistent designs, not shown as standalone shots
-                          </div>
-                          {directorPlan.recurringCharacters.map((character, characterIndex) => (
-                            <label key={character.id || character.name || characterIndex} style={{ display: 'block', marginBottom: 6 }}>
-                              <span style={{ display: 'block', fontSize: '0.72rem', color: '#94a3b8', marginBottom: 3 }}>
-                                {character.name || `Character ${characterIndex + 1}`}
-                              </span>
-                              <textarea
-                                className="script-editor-box"
-                                rows={2}
-                                value={character.visualDescription || ''}
-                                onChange={(e) => {
-                                  const recurringCharacters = [...directorPlan.recurringCharacters];
-                                  recurringCharacters[characterIndex] = {
-                                    ...recurringCharacters[characterIndex],
-                                    visualDescription: e.target.value,
-                                  };
-                                  setDirectorPlan({ ...directorPlan, recurringCharacters });
-                                }}
-                              />
-                            </label>
-                          ))}
-                        </div>
-                      )}
                     </div>
                   )}
 
@@ -1056,8 +1304,19 @@ export default function App() {
                                   <select
                                     value={mediaType}
                                     onChange={(e) => {
-                                      const updatedScenes = [...directorPlan.scenes];
-                                      updatedScenes[idx] = { ...updatedScenes[idx], mediaType: e.target.value };
+                                      const selectedMedia = e.target.value;
+                                      const updatedScenes = directorPlan.scenes.map((scene, sceneIndex) => {
+                                        if (sceneIndex === idx) {
+                                          return { ...scene, mediaType: selectedMedia };
+                                        }
+                                        if (
+                                          selectedMedia !== 'image' &&
+                                          (scene.mediaType === 'video' || scene.mediaType === 'animation')
+                                        ) {
+                                          return { ...scene, mediaType: 'image' };
+                                        }
+                                        return scene;
+                                      });
                                       setDirectorPlan({ ...directorPlan, scenes: updatedScenes });
                                     }}
                                   >
@@ -1068,6 +1327,11 @@ export default function App() {
                                   {s.mediaReason && (
                                     <span style={{ fontSize: '0.72rem', color: '#94a3b8' }}>{s.mediaReason}</span>
                                   )}
+                                </div>
+                              )}
+                              {isStoryScene && (
+                                <div className="hint" style={{ fontSize: '0.68rem', marginTop: 4 }}>
+                                  Only one generated video/animation clip per story to conserve Gemini requests; keep the most important turning point moving.
                                 </div>
                               )}
 
@@ -1083,13 +1347,16 @@ export default function App() {
                               {/* Scene Visual Cinematography Description */}
                               <div>
                                 <span style={{ fontSize: '0.72rem', color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.04em', fontWeight: 600, display: 'block', marginBottom: 2 }}>
-                                  Visual Scene Description (Lighting, Camera, Motion):
+                                  {directorPlan.visualEngine === 'remotion-local'
+                                    ? 'Remotion Visual Stage:'
+                                    : 'Visual Scene Description (Lighting, Camera, Motion):'}
                                 </span>
                                 <textarea
                                   className="scene-desc-textarea"
                                   rows={2}
                                   value={s.sceneDescription || ''}
                                   placeholder="Describe the cinematography, lighting, and motion graphics for this scene..."
+                                  readOnly={directorPlan.visualEngine === 'remotion-local'}
                                   onChange={(e) => {
                                     const updatedScenes = [...directorPlan.scenes];
                                     updatedScenes[idx] = { ...updatedScenes[idx], sceneDescription: e.target.value };
@@ -1098,32 +1365,23 @@ export default function App() {
                                 />
                               </div>
 
-                              {/* AI Image / Character Prompt (if applicable) */}
-                              {(s.imagePrompt || s.elements?.some((el) => el.imagePrompt)) && (
+                              {directorPlan.visualEngine === 'remotion-local' ? (
+                                <div className="hint" style={{ fontSize: '0.7rem', color: '#7dd3fc' }}>
+                                  Remotion diagram stage: {s.remotionVisual?.stage || 'custom'} · no generated image needed
+                                </div>
+                              ) : (
                                 <div>
                                   <span style={{ fontSize: '0.7rem', color: '#fbbf24', textTransform: 'uppercase', letterSpacing: '0.04em', fontWeight: 700, display: 'block', marginBottom: 2 }}>
-                                    🖼️ Scene Keyframe Prompt:
+                                    🖼️ Generated Scene Image Prompt:
                                   </span>
-                                  <input
-                                    type="text"
-                                    style={{
-                                      width: '100%',
-                                      background: 'rgba(251, 191, 36, 0.08)',
-                                      border: '1px solid rgba(251, 191, 36, 0.25)',
-                                      borderRadius: 6,
-                                      color: '#fef3c7',
-                                      fontSize: '0.78rem',
-                                      padding: '5px 8px',
-                                    }}
-                                    value={s.imagePrompt || s.elements?.find((el) => el.imagePrompt)?.imagePrompt || ''}
+                                  <textarea
+                                    className="scene-desc-textarea"
+                                    rows={2}
+                                    value={s.imagePrompt || ''}
+                                    placeholder="Describe the actual subject, object, or action that should be visible in this scene..."
                                     onChange={(e) => {
                                       const updatedScenes = [...directorPlan.scenes];
-                                      if (updatedScenes[idx].imagePrompt !== undefined) {
-                                        updatedScenes[idx] = { ...updatedScenes[idx], imagePrompt: e.target.value };
-                                      } else {
-                                        const elTarget = updatedScenes[idx].elements?.find((el) => el.imagePrompt);
-                                        if (elTarget) elTarget.imagePrompt = e.target.value;
-                                      }
+                                      updatedScenes[idx] = { ...updatedScenes[idx], imagePrompt: e.target.value };
                                       setDirectorPlan({ ...directorPlan, scenes: updatedScenes });
                                     }}
                                   />
@@ -1480,7 +1738,13 @@ export default function App() {
                 type="button"
                 className="btn btn-primary"
                 onClick={handleContinueStoryJob}
-                disabled={isGenerating || !apiKey.trim()}
+                disabled={
+                  isGenerating ||
+                  ((imageProvider === 'gemini' || voiceoverProvider === 'gemini') && !apiKey.trim()) ||
+                  ((imageProvider === 'cloudflare' || voiceoverProvider === 'cloudflare') &&
+                    cloudflareStatus.state !== 'valid') ||
+                  (imageProvider === 'hybrid' && !apiKey.trim() && (!cloudflareAccountId.trim() || !cloudflareApiToken.trim()))
+                }
               >
                 ▶ Continue Story Mode from saved progress
               </button>

@@ -1,15 +1,35 @@
 const STORY_MEDIA_TYPES = new Set(['image', 'video', 'animation']);
-const LEGACY_MEDIA_SEQUENCE = ['animation', 'video', 'image', 'animation', 'video', 'animation', 'image', 'video'];
 const DEFAULT_STORY_ART_STYLE =
-  'Original 2D animated series look, bold expressive linework, flat cel colors, distinctive character silhouettes, painterly backgrounds, and cinematic shot composition';
+  'Original 2D cinematic illustration with expressive linework, tactile colors, distinctive environments and story objects, and painterly lighting';
 
 function isSentenceEnd(token) {
   return /[.!?]["'”’)\]]*$/.test(token);
 }
 
-function alignNarrationToScenes(scenes, narration) {
-  const words = narration.trim().split(/\s+/).filter(Boolean);
-  if (words.length === 0 || scenes.length === 0) return scenes;
+function isClauseEnd(token) {
+  return /[,;:—–-]["'”’)\]]*$/.test(token);
+}
+
+export function alignNarrationToScenes(scenes, narration) {
+  const cleanNarration = String(narration || '').trim();
+  const words = cleanNarration.split(/\s+/).filter(Boolean);
+  if (words.length === 0 || !Array.isArray(scenes) || scenes.length === 0) return scenes;
+
+  // Preserve explicit per-scene narrationCues when they match the full voiceover words contiguously
+  const explicitCues = scenes.map((s) => (typeof s?.narrationCue === 'string' ? s.narrationCue.trim() : ''));
+  if (explicitCues.every(Boolean)) {
+    const joinedWords = explicitCues.join(' ').split(/\s+/).filter(Boolean);
+    if (
+      joinedWords.length === words.length &&
+      joinedWords.every((w, idx) => w.toLowerCase() === words[idx].toLowerCase())
+    ) {
+      return scenes.map((scene, idx) => ({
+        ...scene,
+        narrationCue: explicitCues[idx],
+        durationRatio: Math.max(1, explicitCues[idx].split(/\s+/).filter(Boolean).length),
+      }));
+    }
+  }
 
   let wordOffset = 0;
   return scenes.map((scene, index) => {
@@ -26,11 +46,18 @@ function alignNarrationToScenes(scenes, narration) {
     );
     let sentenceEnd = -1;
     let sentenceDistance = Infinity;
+    let clauseEnd = -1;
+    let clauseDistance = Infinity;
 
     for (let end = wordOffset + 1; end <= maxEnd; end++) {
-      if (isSentenceEnd(words[end - 1]) && Math.abs(end - targetEnd) < sentenceDistance) {
+      const token = words[end - 1];
+      const dist = Math.abs(end - targetEnd);
+      if (isSentenceEnd(token) && dist < sentenceDistance) {
         sentenceEnd = end;
-        sentenceDistance = Math.abs(end - targetEnd);
+        sentenceDistance = dist;
+      } else if (isClauseEnd(token) && dist < clauseDistance) {
+        clauseEnd = end;
+        clauseDistance = dist;
       }
     }
 
@@ -38,7 +65,9 @@ function alignNarrationToScenes(scenes, narration) {
       ? words.length
       : sentenceEnd > 0
         ? sentenceEnd
-        : targetEnd;
+        : clauseEnd > 0
+          ? clauseEnd
+          : targetEnd;
     const narrationCue = words.slice(wordOffset, end).join(' ');
     wordOffset = end;
 
@@ -67,7 +96,7 @@ export function prepareStoryPlan(plan) {
     : Array.isArray(plan.colorPalette)
       ? plan.colorPalette
       : [];
-  const scenes = plan.scenes
+  const rawScenes = plan.scenes
     .filter((scene) => scene && typeof scene === 'object')
     .map((scene, index) => ({
       ...scene,
@@ -76,8 +105,29 @@ export function prepareStoryPlan(plan) {
         : [],
       mediaType: STORY_MEDIA_TYPES.has(scene.mediaType)
         ? scene.mediaType
-        : LEGACY_MEDIA_SEQUENCE[index % LEGACY_MEDIA_SEQUENCE.length],
+        : index === Math.floor(plan.scenes.length / 2)
+          ? 'video'
+          : 'image',
     }));
+  const movingSceneIndexes = rawScenes
+    .map((scene, index) => (scene.mediaType === 'video' || scene.mediaType === 'animation' ? index : -1))
+    .filter((index) => index >= 0);
+  const preferredMovingSceneIndex = movingSceneIndexes.reduce(
+    (preferred, index) =>
+      Math.abs(index - (rawScenes.length - 1) / 2) <
+      Math.abs(preferred - (rawScenes.length - 1) / 2)
+        ? index
+        : preferred,
+    movingSceneIndexes[0] ?? -1
+  );
+  const scenes = rawScenes.map((scene, index) => ({
+    ...scene,
+    mediaType:
+      (scene.mediaType === 'video' || scene.mediaType === 'animation') &&
+      index !== preferredMovingSceneIndex
+        ? 'image'
+        : scene.mediaType,
+  }));
   const recurringCharacters = Array.isArray(plan.recurringCharacters)
     ? plan.recurringCharacters
         .filter(

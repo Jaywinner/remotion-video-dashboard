@@ -1,9 +1,40 @@
 import { GoogleGenAI } from '@google/genai';
 import { matchAudioTrack } from './audioLibrary.js';
-import { prepareStoryPlan } from './storyMode.js';
+import { alignNarrationToScenes, prepareStoryPlan } from './storyMode.js';
 
 const DIRECTOR_MODEL = 'gemini-3.8-flash';
 const FALLBACK_MODEL = 'gemini-3.5-flash';
+const SCENE_CAMERA_MOTIONS = [
+  'push',
+  'pan-left',
+  'pull',
+  'pan-right',
+  'drift',
+  'slow-zoom-in',
+];
+const SCENE_LABEL_FILLER_WORDS = new Set([
+  'a',
+  'an',
+  'the',
+  'is',
+  'are',
+  'of',
+  'at',
+  'in',
+  'on',
+  'through',
+  'for',
+  'with',
+]);
+
+function isProviderLimitError(err) {
+  const status = Number(err?.status || err?.statusCode);
+  const message = String(err?.message || err || '').toLowerCase();
+  return (
+    [401, 403, 429].includes(status) ||
+    /\b401\b|\b403\b|\b429\b|permission.?denied|unauthenticated|resource.?exhausted|rate.?limit|quota exceeded|daily limit/.test(message)
+  );
+}
 
 function extractInteractionText(interaction) {
   if (!interaction) return '';
@@ -28,6 +59,235 @@ function extractInteractionText(interaction) {
   return '';
 }
 
+function normalizeCloudflareDirectorText(value) {
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value)) {
+    return value.map(normalizeCloudflareDirectorText).filter(Boolean).join('\n');
+  }
+  if (!value || typeof value !== 'object') {
+    return value == null ? '' : String(value);
+  }
+
+  // If Cloudflare returned the parsed plan object directly, serialize it instead of recursing into scene fields.
+  if (Array.isArray(value.scenes)) {
+    return JSON.stringify(value);
+  }
+
+  for (const key of ['response', 'text', 'content', 'output_text', 'generated_text']) {
+    if (key in value) {
+      const text = normalizeCloudflareDirectorText(value[key]);
+      if (text) return text;
+    }
+  }
+  return JSON.stringify(value);
+}
+
+function extractDirectorJsonString(rawText) {
+  const source = typeof rawText === 'string' ? rawText : normalizeCloudflareDirectorText(rawText);
+  const stripped = String(source || '')
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/```\s*$/i, '')
+    .trim();
+
+  try {
+    JSON.parse(stripped);
+    return stripped;
+  } catch {
+    const fencedMatch = stripped.match(/```(?:json)?\s*([\s\S]*?)```/i);
+    if (fencedMatch?.[1]) {
+      const inner = fencedMatch[1].trim();
+      try {
+        JSON.parse(inner);
+        return inner;
+      } catch {
+        // Continue to brace scan
+      }
+    }
+    const firstBrace = stripped.indexOf('{');
+    const lastBrace = stripped.lastIndexOf('}');
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+      return stripped.slice(firstBrace, lastBrace + 1);
+    }
+    return stripped;
+  }
+}
+
+async function requestCloudflareDirector({ accountId, apiToken, systemInstruction, promptInput }) {
+  const response = await fetch(
+    `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/run/@cf/meta/llama-3.1-8b-instruct`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        messages: [
+          { role: 'system', content: `${systemInstruction}\nReturn only a valid JSON object, without markdown fences.` },
+          { role: 'user', content: promptInput },
+        ],
+        max_tokens: 8192,
+      }),
+      signal: AbortSignal.timeout(60000),
+    }
+  );
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || data.success !== true) {
+    const details = Array.isArray(data.errors)
+      ? data.errors.map((item) => item?.message).filter(Boolean).join('; ')
+      : '';
+    throw new Error(details || `Cloudflare planning failed (HTTP ${response.status}).`);
+  }
+  return normalizeCloudflareDirectorText(data.result?.response ?? data.result);
+}
+
+function getSceneElementDetails(scene) {
+  const details = [];
+  for (const element of Array.isArray(scene.elements) ? scene.elements : []) {
+    if (!element || typeof element !== 'object') continue;
+    details.push(
+      element.kicker,
+      element.content,
+      element.subcontent
+    );
+    for (const card of Array.isArray(element.cards) ? element.cards : []) {
+      if (card && typeof card === 'object') details.push(card.title, card.caption);
+    }
+  }
+  return details
+    .filter((detail) => typeof detail === 'string' && detail.trim())
+    .map((detail) => detail.trim());
+}
+
+const SPOKEN_STOP_WORDS = new Set([
+  'about', 'after', 'again', 'against', 'almost', 'alone', 'along', 'already', 'also', 'although',
+  'always', 'among', 'another', 'around', 'because', 'before', 'being', 'below', 'between', 'both',
+  'could', 'during', 'each', 'either', 'enough', 'even', 'every', 'first', 'from', 'good', 'great',
+  'have', 'having', 'here', 'hers', 'herself', 'himself', 'into', 'just', 'keep', 'keeps', 'kept',
+  'know', 'knows', 'like', 'likely', 'little', 'made', 'make', 'makes', 'making', 'many', 'more',
+  'most', 'much', 'must', 'myself', 'near', 'never', 'next', 'only', 'other', 'others', 'ours',
+  'over', 'own', 'perhaps', 'quite', 'rather', 'really', 'right', 'same', 'several', 'should',
+  'since', 'small', 'some', 'someone', 'something', 'sometimes', 'still', 'story', 'such', 'take',
+  'takes', 'taking', 'than', 'that', 'their', 'theirs', 'them', 'themselves', 'then', 'there',
+  'these', 'they', 'thing', 'things', 'this', 'those', 'though', 'through', 'time', 'times',
+  'today', 'together', 'toward', 'towards', 'under', 'until', 'very', 'want', 'wants', 'were',
+  'what', 'when', 'where', 'whether', 'which', 'while', 'whole', 'whose', 'will', 'with', 'within',
+  'without', 'work', 'working', 'works', 'would', 'years', 'your', 'yours', 'yourself',
+]);
+
+function extractSpokenKeywords(cueText) {
+  if (typeof cueText !== 'string' || !cueText.trim()) return [];
+  const words = cueText
+    .toLowerCase()
+    .replace(/'s\b/g, '')
+    .replace(/[^a-z0-9\s-]/g, ' ')
+    .split(/\s+/)
+    .filter((word) => word.length >= 4 && !SPOKEN_STOP_WORDS.has(word));
+  return [...new Set(words)];
+}
+
+export function ensureSceneImagePrompts(plan, sourcePrompt = '') {
+  if (!plan || !Array.isArray(plan.scenes)) return plan;
+
+  const concept = cleanScriptString(sourcePrompt).slice(0, 600).replace(/[.!?]+$/, '').trim();
+  const narrationText = typeof plan.voiceoverScript === 'string' && plan.voiceoverScript.trim()
+    ? plan.voiceoverScript.trim()
+    : typeof plan.subtitles === 'string'
+      ? plan.subtitles.trim()
+      : '';
+  const scenesToEnrich = narrationText && plan.visualEngine !== 'remotion-local'
+    ? alignNarrationToScenes(plan.scenes, narrationText)
+    : plan.scenes;
+
+  const cinematicStyle =
+    plan.templateStyle === 'story-mode'
+      ? `A full-bleed cinematic 2D story illustration in ${plan.visualDirection?.artStyle || 'an expressive, painterly animation style'}.`
+      : 'A cinematic, high-detail editorial image that clearly shows the exact spoken subject.';
+
+  return {
+    ...plan,
+    scenes: scenesToEnrich.map((scene, index) => {
+      if (!scene || typeof scene !== 'object') return scene;
+
+      const labelSource = [
+        scene.visualLabel,
+        scene.visualFocus,
+        scene.narrationCue,
+        scene.sceneDescription,
+      ].find((detail) => typeof detail === 'string' && detail.trim());
+      const visualLabel = (labelSource || `Scene ${index + 1}`)
+        .split(/[.!?]/, 1)[0]
+        .replace(/[^\w\s'-]/g, ' ')
+        .trim()
+        .split(/\s+/)
+        .filter((word) => word && !SCENE_LABEL_FILLER_WORDS.has(word.toLowerCase()))
+        .slice(0, 5)
+        .join(' ')
+        .toUpperCase();
+      const decorations =
+        scene.decorations && typeof scene.decorations === 'object'
+          ? scene.decorations
+          : {};
+      const transition =
+        scene.transition && typeof scene.transition === 'object'
+          ? scene.transition
+          : {};
+      const cameraMotion = plan.templateStyle === 'motion-graphics'
+        ? SCENE_CAMERA_MOTIONS.includes(decorations.cameraMotion)
+          ? decorations.cameraMotion
+          : SCENE_CAMERA_MOTIONS[index % SCENE_CAMERA_MOTIONS.length]
+        : decorations.cameraMotion;
+
+      const sceneDetails = [
+        scene.visualFocus,
+        scene.sceneDescription,
+        scene.narrationCue,
+        ...getSceneElementDetails(scene),
+      ]
+        .filter((detail) => typeof detail === 'string' && detail.trim())
+        .map((detail) => detail.trim());
+      const existingPrompt =
+        typeof scene.imagePrompt === 'string' ? scene.imagePrompt.trim() : '';
+      const spokenKeywords = extractSpokenKeywords(scene.narrationCue);
+      const missingSpokenKeywords = spokenKeywords.filter(
+        (keyword) => !existingPrompt.toLowerCase().includes(keyword)
+      );
+      const spokenAnchor =
+        missingSpokenKeywords.length > 0 && scene.narrationCue
+          ? `Directly depict ${missingSpokenKeywords.slice(0, 4).join(', ')} matching the spoken line "${scene.narrationCue.trim()}". `
+          : '';
+      const missingDetails = sceneDetails.filter(
+        (detail) => !existingPrompt.toLowerCase().includes(detail.toLowerCase())
+      );
+      const context = [
+        missingDetails.length ? `Depict this exact scene: ${missingDetails.join('. ')}.` : '',
+        concept &&
+        !existingPrompt.toLowerCase().includes(concept.toLowerCase()) &&
+        !scene.narrationCue
+          ? `Video concept: ${concept}.`
+          : '',
+      ]
+        .filter(Boolean)
+        .join(' ');
+      const imagePrompt = existingPrompt
+        ? `${spokenAnchor}${existingPrompt}${context ? ` ${context}` : ''}`
+        : `${spokenAnchor}${cinematicStyle} ${context || `Show the specific subject and action from scene ${index + 1} of ${plan.title || 'this video'}.`} Use a distinct, concrete composition; show the actual object, component, or event being discussed rather than a generic gradient or icon. Make named parts prominent and recognizable. No text, labels, or watermarks.`;
+
+      return {
+        ...scene,
+        imagePrompt,
+        visualLabel,
+        decorations: plan.templateStyle === 'motion-graphics'
+          ? { ...decorations, cameraMotion }
+          : decorations,
+        transition: plan.templateStyle === 'motion-graphics' && index > 0
+          ? { ...transition, type: 'cross-dissolve', durationFrames: 10 }
+          : scene.transition,
+      };
+    }),
+  };
+}
+
 function buildMotionGraphicsInstruction() {
   return `You are an elite motion-graphics film director crafting fast-paced, broadcast-grade visual explainers and editorial reels (think Apple keynotes, Vox explainers, brand films with rich imagery, characters, and animated graphics).
 
@@ -39,8 +299,13 @@ STRICT RULES:
    - NEVER include meta-instructions ("make a video", "narrator says", "show white background").
    - If the prompt includes exact quoted dialogue, polish and keep those spoken words cleanly.
 
-2. HIGH-CONTRAST EDITORIAL CUTS (NO DARK SLIDE TEMPLATES):
-   - Generate 4 to 7 fast-moving visual cuts (scenes) matching the beat of the narration (~2 to 4s per cut).
+2. HIGH-CONTRAST EDITORIAL CUTS & LITERAL AUDIO-TO-VISUAL LOCK:
+   - First write "voiceoverScript" as concise natural speech, then split ALL of its exact words sequentially into consecutive "narrationCue" strings across 3 to 5 scenes (or 4 to 6 for longer scripts) without skipping or repeating words.
+   - STRICT VISUAL-TO-AUDIO LOCK: Read the exact words in each scene's "narrationCue". Whatever physical object, place, person, or action is spoken in that "narrationCue" MUST be the primary focal subject of that scene's "imagePrompt" and "sceneDescription" (for example: if "narrationCue" says "his wallet's always a little green too", the image MUST clearly show a wallet in close-up—NEVER substitute an unrelated sunset or skyline!).
+   - Every scene MUST have a non-empty "narrationCue", "sceneDescription", and "imagePrompt". The imagePrompt is used to generate a real image for that exact spoken beat, not a generic background or icon.
+   - Match every imagePrompt to the specific scene and spoken content. For product explainers, show the actual product and the exact part being discussed (macro, exploded, cross-section, or in-use view as appropriate); don't repeat the same full-product shot or substitute unrelated graphics.
+   - Give every scene a concise "visualLabel" (2 to 5 words) naming the exact subject or action being discussed, and a "decorations.cameraMotion" chosen from "push", "pull", "pan-left", "pan-right", "drift", or "slow-zoom-in". Vary the camera move to suit each shot.
+   - Never use a presenter, avatar, mascot, or unrelated character portrait instead of the subject named by the user. For product explainers, do not add people unless requested.
    - Alternate ` + '`canvas.mode`' + ` across cuts:
      * "light": Crisp studio white (#ffffff) with dark ink (#0f172a) and punchy color accent.
      * "vibrant": Bold saturated color block ("linear-gradient(135deg, #f43f5e 0%, #dc2626 100%)", cobalt "#2563eb", emerald "#059669", amber "#d97706") with contrasting typography.
@@ -49,12 +314,11 @@ STRICT RULES:
      * "dark": Deep obsidian (#090d16) only where dramatic contrast belongs.
    - Never use the same canvas mode or layout twice in a row!
 
-3. REAL MOTION-GRAPHICS TRANSITIONS:
-   Set ` + '`transition.type`' + ` on scenes 2+:
-   "curtain-wipe-left" | "curtain-wipe-up" | "chevron-open" | "circle-iris" | "slide-push-left" | "slide-push-up" | "zoom-through" | "cross-dissolve"
+3. COHESIVE MOTION-GRAPHICS TRANSITIONS:
+   Set ` + '`transition.type`' + ` to "cross-dissolve" on every scene after the first. Keep transitions consistent so the sequence feels like one continuous film, not a collection of unrelated effects.
 
-4. RICH ELEMENTS WITH BESPOKE AI IMAGES, CHARACTERS & ANIMATIONS:
-   You CAN include ` + '`imagePrompt`' + ` on elements/cards/bubbles to generate bespoke editorial photos or stylized 3D/illustrated characters seamlessly inside Motion Graphics! Always also include a fallback ` + '`artwork`' + ` key:
+4. RICH EDITORIAL ELEMENTS WITH OPTIONAL SUPPORTING IMAGES:
+   The required scene-level imagePrompt is the primary visual for each cut. Add element/card/bubble imagePrompts only when a distinct subject image adds useful detail, not as a substitute for the scene image. Never add portrait characters unless the user asks for them. Always include a fallback ` + '`artwork`' + ` key:
    - "word-cascade": { type: "word-cascade", content: "What if every street told a story?", highlightWord: "story?", staggerStyle: "staircase" | "inline" | "punch" }
    - "split-showcase": { type: "split-showcase", align: "media-left" | "media-right", kicker: "Lead line", content: "Big Punchline", subcontent: "Supporting detail", artwork: "<artworkKey>", imagePrompt: "<Optional: Crisp studio subject photo or stylized character illustration matching this beat>" }
    - "character-spotlight": { type: "character-spotlight", characterName: "Character/Subject Name", content: "Short visual callout", artwork: "character-hero", imagePrompt: "<Optional: Expressive 3D/editorial character portrait on clean background>" }
@@ -86,34 +350,45 @@ RETURN ONLY VALID JSON:
   },
   "globalStyle": { "primaryColor": "<Hex>", "fontFamily": "Inter, system-ui, sans-serif" },
   "colorPalette": ["<Hex 1>", "<Hex 2>", "<Hex 3>"],
-  "scenes": [ ... ]
+  "scenes": [
+    {
+      "narrationCue": "<Exact consecutive spoken phrase from voiceoverScript heard during this cut>",
+      "sceneDescription": "<Specific visual beat showing the exact subject mentioned in narrationCue>",
+      "imagePrompt": "<Required concrete close-up/medium/wide image directly showing the objects/actions named in narrationCue>",
+      "visualLabel": "<2 to 5 word on-screen label for this exact visual beat>",
+      "decorations": { "cameraMotion": "push" },
+      "canvas": { "mode": "editorial", "background": "#faf6f0", "textColor": "#1c1917", "accentColor": "#e11d48" },
+      "elements": []
+    }
+  ]
 }`;
 }
 
 function buildStoryModeInstruction() {
-  return `You are a story-first animated-series writer, storyboard artist, character designer, and editor.
+  return `You are a story-first animation director, visual storyteller, and editor.
 
 SELECTED TEMPLATE: "story-mode"
-Create a complete visual story for vertical or widescreen video. Default to an original 2D animated-series treatment: bold expressive linework, flat cel colors, distinctive silhouettes, readable facial acting, cinematic shot/reverse-shot coverage, and detailed painted environments. A story may use a recurring original cast, meaningful props, and locations. Never reproduce or name characters, designs, scenes, or distinctive elements from an existing show or film.
+Create a complete visual story for vertical or widescreen video. Default to a cinematic illustrated 2D treatment with expressive linework, tactile colors, memorable environments, meaningful objects, varied camera framing, and painterly light. Let the story's places, actions, and visual details lead; include people only when the story needs them. Never use a presenter, mascot, avatar, or repeated portrait as a substitute for story scenes. Never reproduce or name characters, designs, scenes, or distinctive elements from an existing show or film.
 If the user's concept names an existing show or recognizable character, preserve only the broad non-identifying premise and invent an original cast, setting, and plot details.
 
 STRICT RULES:
 1. STORY & SPOKEN NARRATION:
    - Turn the concept into a concise story with a clear opening, progression, turning point, and payoff.
    - Keep "voiceoverScript" as spoken words only. Divide it into exact, consecutive "narrationCue" segments across the scenes; do not paraphrase, skip, or repeat words.
+   - LITERAL SPOKEN-VISUAL MATCH: Whenever "narrationCue" names a concrete object, prop, animal, action, or setting (such as a wallet, letter, clock, seed, or doorway), that exact concrete subject MUST be clearly depicted as the hero visual in that scene's "imagePrompt".
    - Write dialogue or narration that gives characters a reason to react, move, and interact; avoid generic narration that could fit any story.
 
 2. VISUAL DIRECTION:
    - Set "visualDirection.artStyle", "visualDirection.colorPalette", and 2 to 5 "visualDirection.recurringMotifs" that make the whole film feel connected.
-   - For character-driven stories, create 1 to 4 distinct original recurring characters. Give each a stable name, id, facial/hair/clothing details, silhouette, and personality cues in "visualDescription". These details will be used to create private model-sheet references for consistency; the sheets are references, not shots in the finished film.
-   - Add each scene's participating cast by name in "characters". Do not put a character in every scene if the beat is better told through a location, object, or reaction shot.
+   - Add up to 3 original recurring characters only if the story genuinely depends on them. Describe their stable appearance in text for continuity; do not make character sheets or turn them into the focus of every shot.
+   - Add each scene's participating cast by name in "characters". Leave it empty when a place, object, or action tells the beat better.
 
-3. STORYBOARD AND MEDIA CHOICE (5 to 8 sequential scenes):
-   - Every scene must move the story forward with a distinct event, character choice, reaction, reveal, or consequence. Include establishing views, two-shots, over-the-shoulder dialogue, expressive reaction close-ups, and action coverage; vary shot size and angle with intent.
-   - Choose "mediaType" independently for each scene: "image" for a deliberate held beat; "video" for continuous character/action performance; "animation" for visibly animated 2D acting or designed movement. For character-led stories, aim for moving media in most beats and reserve stills for purposeful pauses or establishing images.
-   - Every scene needs a unique "imagePrompt" keyframe. For "video" and "animation", also provide a concrete "motionPrompt" with character gestures, facial reactions, body movement, and camera motion; for "animation", provide an "animationStyle".
-   - Stage characters inside story events and environments. Close-ups and reaction shots are useful when motivated, but do not make a run of isolated portraits or a talking-avatar slideshow.
-   - Keep each recurring character's appearance stable from beat to beat; describe the exact shot, cast, acting beat, and background in every image prompt.
+3. STORYBOARD AND MEDIA CHOICE (4 to 5 scenes for short stories; 5 to 8 only for long-form):
+   - Every scene must move the story forward with a distinct event, choice, reveal, or consequence. Vary establishing views, environmental details, object inserts, action, and payoff shots.
+   - Use exactly one "video" or "animation" scene: choose the story's most visually dynamic turning point. Use "image" for every other scene; camera movement in the editor will keep those stills alive without spending extra video requests.
+   - Every scene needs a unique "imagePrompt" keyframe. For the one moving scene, provide a concrete "motionPrompt" describing visible subject/object/environment movement and camera motion; for "animation", provide an "animationStyle".
+   - Stage people inside story events and environments. Never use a talking avatar, host shot, character sheet, isolated portrait, or repeated face close-up. Do not make every image a character-centered composition.
+   - Keep recurring characters' written appearance stable; vary their scale and position while making the environment, action, and story objects clearly visible in every image prompt.
    Every scene MUST have:
    - "layout": "story-frame"
    - "characters": [] (names of recurring characters visible in this scene)
@@ -132,13 +407,10 @@ RETURN ONLY VALID JSON:
   "templateStyle": "story-mode",
   "title": "<Evocative Short Film Title>",
   "visualDirection": {
-    "artStyle": "Original 2D animation with expressive linework, cel colors, distinctive silhouettes, and cinematic backgrounds",
+    "artStyle": "Original cinematic illustration with expressive linework, tactile colors, memorable environments, and painterly light",
     "colorPalette": ["<Hex>", "<Hex>", "<Hex>"],
     "recurringMotifs": ["<Visual motif>", "<Story object or location>"]
   },
-  "recurringCharacters": [
-    { "id": "<stable-id>", "name": "<Original character name>", "visualDescription": "<Stable face, hair, clothing, silhouette, and personality cues>" }
-  ],
   "visualStoryboard": "<Narrative visual progression across the film's opening, time passage/conflicts, and emotional ending>",
   "voiceoverScript": "<Evocative spoken narration or character dialogue only>",
   "subtitles": "<Same spoken narration text>",
@@ -156,12 +428,12 @@ RETURN ONLY VALID JSON:
   "scenes": [
     {
       "layout": "story-frame",
-      "characters": ["<Character name>"],
+      "characters": [],
       "narrationCue": "<Exact consecutive voiceover excerpt>",
       "mediaType": "image",
       "sceneDescription": "<Story event, place, and composition>",
-      "imagePrompt": "<Specific image prompt for this story beat>",
-      "motionPrompt": "<Only for video or animation: visible action and camera move>",
+      "imagePrompt": "<Specific story subject, action, setting, composition, and visual style>",
+      "motionPrompt": "<Only for video or animation: visible subject/object movement and camera move>",
       "animationStyle": "<Only for animation: visual animation treatment>",
       "transition": { "type": "cross-dissolve", "durationFrames": 14 },
       "canvas": { "mode": "story-cinema", "background": "#050609", "textColor": "#ffffff", "accentColor": "#fde047", "backdropArtwork": "abstract-waves" },
@@ -177,6 +449,9 @@ RETURN ONLY VALID JSON:
  */
 export async function directVideoPrompt({
   apiKey,
+  cloudflareAccountId,
+  cloudflareApiToken,
+  planningProvider = 'gemini',
   prompt,
   durationSeconds = 15,
   isLongform = false,
@@ -184,55 +459,90 @@ export async function directVideoPrompt({
   templateStyle = 'motion-graphics',
   aspectRatio,
 }) {
-  const client = new GoogleGenAI({ apiKey });
   const resolvedStyle = templateStyle === 'story-mode' ? 'story-mode' : 'motion-graphics';
   const resolvedRatio = aspectRatio || (resolvedStyle === 'story-mode' ? '9:16' : '16:9');
+
+  const canUseCloudflare = Boolean(
+    typeof cloudflareAccountId === 'string' &&
+      cloudflareAccountId.trim() &&
+      typeof cloudflareApiToken === 'string' &&
+      cloudflareApiToken.trim()
+  );
+  const canUseGemini = Boolean(typeof apiKey === 'string' && apiKey.trim());
+  const requestedMode = planningProvider === 'cloudflare'
+    ? 'cloudflare'
+    : planningProvider === 'hybrid'
+      ? 'hybrid'
+      : 'gemini';
+  // In hybrid mode, save Gemini quota for voice + 1-2 images by planning with Cloudflare first when configured.
+  const activeProvider =
+    requestedMode === 'cloudflare'
+      ? 'cloudflare'
+      : requestedMode === 'hybrid'
+        ? (canUseCloudflare ? 'cloudflare' : 'gemini')
+        : 'gemini';
 
   const systemInstruction =
     resolvedStyle === 'story-mode' ? buildStoryModeInstruction() : buildMotionGraphicsInstruction();
 
   const promptInput =
     resolvedStyle === 'story-mode'
-      ? `Target Template: STORY MODE (${resolvedRatio}, ~${isLongform ? targetDurationMinutes + 'm' : durationSeconds + 's'}).\nUser Story Concept:\n"""${prompt}"""\nAuthor the voiceover, visualDirection, a small consistent original cast when useful, and 5 to 8 sequential scenes. Use image/video/animation choices that fit each beat, favor moving character performances for dialogue/action scenes, and make narrationCue segments cover the voiceover in order.`
+      ? `Target Template: STORY MODE (${resolvedRatio}, ~${isLongform ? targetDurationMinutes + 'm' : durationSeconds + 's'}).\nUser Story Concept:\n"""${prompt}"""\nAuthor the voiceover, visualDirection, an optional small original cast only if useful, and ${isLongform ? '5 to 8' : '4 to 5'} sequential scenes. ${activeProvider !== 'gemini' && requestedMode !== 'hybrid' ? 'Use images for every scene; Remotion will animate the stills with camera movement and transitions.' : 'Choose at most one video/animation scene for the most dynamic turning point and use images for all other beats.'} Build scenes around distinct locations, actions, objects, and reveals; no presenter or avatar. Make narrationCue segments cover the voiceover in order.`
       : isLongform
       ? `Target Template: MOTION GRAPHICS (${resolvedRatio}, ~${targetDurationMinutes} minutes).\nUser Direction:\n"""${prompt}"""\nAuthor a multi-chapter documentary script and dynamic high-contrast motion-graphics scenes with bespoke imagePrompts and transitions.`
       : `Target Template: MOTION GRAPHICS (${resolvedRatio}, ~${durationSeconds} seconds).\nUser Direction:\n"""${prompt}"""\nAuthor 4 to 7 bespoke high-contrast motion-graphics cuts with geometric wipe/chevron transitions, characters/images where impactful, and pure spoken script.`;
 
   try {
-    let interaction;
-    try {
-      interaction = await client.interactions.create({
-        model: DIRECTOR_MODEL,
-        system_instruction: systemInstruction,
-        input: promptInput,
-        store: false,
+    let rawText;
+    let resolvedPlanningProvider = activeProvider;
+    if (activeProvider === 'cloudflare') {
+      rawText = await requestCloudflareDirector({
+        accountId: cloudflareAccountId,
+        apiToken: cloudflareApiToken,
+        systemInstruction,
+        promptInput,
       });
-    } catch (primaryErr) {
-      console.warn(`Primary model (${DIRECTOR_MODEL}) failed, retrying with ${FALLBACK_MODEL}:`, primaryErr.message);
-      interaction = await client.interactions.create({
-        model: FALLBACK_MODEL,
-        system_instruction: systemInstruction,
-        input: promptInput,
-        store: false,
-      });
+    } else {
+      const client = new GoogleGenAI({ apiKey });
+      let interaction;
+      try {
+        interaction = await client.interactions.create({
+          model: DIRECTOR_MODEL,
+          system_instruction: systemInstruction,
+          input: promptInput,
+          store: false,
+        });
+      } catch (primaryErr) {
+        if (isProviderLimitError(primaryErr)) throw primaryErr;
+        console.warn(`Primary model (${DIRECTOR_MODEL}) failed, retrying with ${FALLBACK_MODEL}:`, primaryErr.message);
+        interaction = await client.interactions.create({
+          model: FALLBACK_MODEL,
+          system_instruction: systemInstruction,
+          input: promptInput,
+          store: false,
+        });
+      }
+      rawText = extractInteractionText(interaction);
     }
 
-    const rawText = extractInteractionText(interaction);
     if (!rawText) {
-      throw new Error('Empty output from Gemini Interactions API');
+      throw new Error(resolvedPlanningProvider === 'cloudflare'
+        ? 'Cloudflare returned an empty planning response.'
+        : 'Empty output from Gemini Interactions API');
     }
 
-    const cleaned = rawText
-      .replace(/^```json\s*/i, '')
-      .replace(/^```\s*/i, '')
-      .replace(/```\s*$/i, '')
-      .trim();
-
+    const cleaned = extractDirectorJsonString(rawText);
     const parsed = JSON.parse(cleaned);
     parsed.templateStyle = resolvedStyle;
     parsed.aspectRatio = resolvedRatio;
+    parsed.planningProvider = resolvedPlanningProvider;
     if (resolvedStyle === 'story-mode' && (!Array.isArray(parsed.scenes) || parsed.scenes.length === 0)) {
       throw new Error('Story Mode plan did not include any scenes');
+    }
+    if (resolvedPlanningProvider !== 'gemini' && requestedMode !== 'hybrid' && resolvedStyle === 'story-mode') {
+      parsed.scenes = parsed.scenes.map((scene) =>
+        scene && typeof scene === 'object' ? { ...scene, mediaType: 'image' } : scene
+      );
     }
     if (parsed.voiceoverScript) {
       parsed.voiceoverScript = cleanScriptString(parsed.voiceoverScript);
@@ -245,17 +555,48 @@ export async function directVideoPrompt({
     }
 
     parsed.soundDesign.matchedTrack = matchAudioTrack(prompt, parsed.soundDesign);
-    return resolvedStyle === 'story-mode' ? prepareStoryPlan(parsed) : parsed;
+    const planWithSceneImages = ensureSceneImagePrompts(parsed, prompt);
+    return resolvedStyle === 'story-mode'
+      ? prepareStoryPlan(planWithSceneImages)
+      : planWithSceneImages;
   } catch (err) {
+    if (requestedMode === 'hybrid') {
+      const backupProvider = activeProvider === 'cloudflare' ? 'gemini' : 'cloudflare';
+      const canFallback = backupProvider === 'gemini' ? canUseGemini : canUseCloudflare;
+      if (canFallback) {
+        console.warn(`Hybrid planning via ${activeProvider} failed (${err.message}); falling back to ${backupProvider}.`);
+        return directVideoPrompt({
+          apiKey,
+          cloudflareAccountId,
+          cloudflareApiToken,
+          planningProvider: backupProvider,
+          prompt,
+          durationSeconds,
+          isLongform,
+          targetDurationMinutes,
+          templateStyle,
+          aspectRatio,
+        });
+      }
+    }
+    if (requestedMode === 'cloudflare' || requestedMode === 'hybrid' || isProviderLimitError(err)) throw err;
     console.warn('AI Director API call or parse failed, using dynamic fallback plan:', err.message);
     const fallbackPlan = createFallbackDirectorPlan(prompt, durationSeconds, resolvedStyle, resolvedRatio);
-    return resolvedStyle === 'story-mode' ? prepareStoryPlan(fallbackPlan) : fallbackPlan;
+    const planWithSceneImages = ensureSceneImagePrompts(fallbackPlan, prompt);
+    return resolvedStyle === 'story-mode'
+      ? prepareStoryPlan(planWithSceneImages)
+      : planWithSceneImages;
   }
 }
 
 function cleanScriptString(str) {
   if (!str) return '';
-  return str
+  const text = Array.isArray(str)
+    ? str.map((item) => (typeof item === 'string' ? item : item?.text || '')).filter(Boolean).join(' ')
+    : typeof str === 'object'
+      ? normalizeCloudflareDirectorText(str)
+      : String(str);
+  return text
     .replace(/^(Narrator|Voiceover|Voice|Speaker|Audio):\s*/i, '')
     .replace(/^["']|["']$/g, '')
     .replace(/^(Make a video|Create a video|This video is about|A video about)\s+/i, '')
@@ -316,34 +657,20 @@ function createFallbackDirectorPlan(prompt, durationSeconds, templateStyle = 'mo
 
   if (templateStyle === 'story-mode') {
     const shortTopic = cleanPrompt.split(/\s+/).slice(0, 6).join(' ') || 'A Quiet Promise';
-    const storyScript = quoteMatch
-      ? quoteMatch[1]
-      : `${cleanPrompt}. Through every season that followed, patience and kindness reshaped every room they entered.`;
+    const storyScript = quoteMatch ? quoteMatch[1] : cleanPrompt;
 
     return {
       templateStyle: 'story-mode',
       aspectRatio,
       title: shortTopic,
       visualDirection: {
-        artStyle: 'Original 2D animated series look, bold expressive linework, flat cel colors, distinctive silhouettes, painterly backgrounds, and cinematic shot composition',
+        artStyle: 'Original 2D cinematic illustration with expressive linework, tactile colors, memorable environments, meaningful objects, and painterly light',
         colorPalette: ['#fde047', '#f59e0b', '#38bdf8'],
         recurringMotifs: ['a meaningful story object', 'warm light shifting toward twilight'],
       },
-      visualStoryboard: `A five-beat cinematic animated short exploring "${shortTopic}": establish the world, show the protagonist taking action, introduce an obstacle, reveal an emotional turning point, and finish on a visible payoff.`,
+      visualStoryboard: `A five-beat cinematic short about "${shortTopic}": establish the world, show a meaningful action, introduce an obstacle, reveal the turning point, and finish with a visible change in the environment or story object.`,
       voiceoverScript: storyScript,
       subtitles: storyScript,
-      recurringCharacters: [
-        {
-          id: 'mara',
-          name: 'Mara',
-          visualDescription: 'A young adult with a short dark curly haircut, an ochre jacket, a cream shirt, and a compact, expressive silhouette; alert eyes and quick hand gestures.',
-        },
-        {
-          id: 'ren',
-          name: 'Ren',
-          visualDescription: 'A young adult with long braids tied back, a deep teal coat, and a tall relaxed silhouette; warm eyes and measured, reassuring gestures.',
-        },
-      ],
       suggestedVoice: 'Aoede',
       suggestedTone: 'storytelling and narrative',
       soundDesign,
@@ -354,11 +681,10 @@ function createFallbackDirectorPlan(prompt, durationSeconds, templateStyle = 'mo
           durationRatio: 1,
           layout: 'story-frame',
           mediaType: 'image',
-          characters: [],
           narrationCue: 'Opening hook introducing the story world.',
-          sceneDescription: 'Wide establishing view of the location and the story-significant object before Mara and Ren arrive.',
+          sceneDescription: 'Wide establishing view of a location shaped by the story concept, with one meaningful object anchoring the composition.',
           shotType: 'wide establishing shot',
-          imagePrompt: `Original 2D animated establishing shot for: ${cleanPrompt}. A story-significant object anchors a richly staged environment; hold an open area where Mara and Ren can enter in the next beat. Warm cinematic light.`,
+          imagePrompt: `Original 2D cinematic establishing shot for: ${cleanPrompt}. Show a richly staged environment and its distinctive story-significant object; prioritize the place, atmosphere, and visual details over a person. Warm cinematic light.`,
           motionPrompt: `Drift through the location toward the story-significant object as light and environmental details shift.`,
           transition: { type: 'cross-dissolve', durationFrames: 14 },
           canvas: { mode: 'story-cinema', background: '#050609', textColor: '#ffffff', accentColor: '#fde047', backdropArtwork: 'abstract-waves' },
@@ -368,14 +694,11 @@ function createFallbackDirectorPlan(prompt, durationSeconds, templateStyle = 'mo
         {
           durationRatio: 1,
           layout: 'story-frame',
-          mediaType: 'animation',
-          characters: ['Mara', 'Ren'],
+          mediaType: 'image',
           narrationCue: 'Developing moment showing daily life and subtle connection.',
-          sceneDescription: 'Mara and Ren work together with the story-significant object, revealing their different personalities through gestures.',
-          shotType: 'medium two-shot',
-          imagePrompt: `Original 2D animated medium two-shot for: ${cleanPrompt}. Mara, a young adult with short dark curls and an ochre jacket, and Ren, a young adult with tied-back braids and a deep teal coat, work together with the meaningful object. Clear expressions, hands, and environment.`,
-          motionPrompt: `Mara reaches for the object; Ren reacts, gestures a better idea, and they work together. Use clear facial acting and a gentle camera track.`,
-          animationStyle: 'Expressive hand-drawn 2D acting, bold linework, and flat cel shading.',
+          sceneDescription: 'A person interacts with the story-significant object in a wider environmental shot; the action and setting carry the beat.',
+          shotType: 'environmental medium shot',
+          imagePrompt: `Original 2D cinematic scene for: ${cleanPrompt}. Show a person in context interacting with the meaningful object; make the gesture and surrounding environment more prominent than the face.`,
           transition: { type: 'cross-dissolve', durationFrames: 14 },
           canvas: { mode: 'story-cinema', background: '#0a0f1d', textColor: '#ffffff', accentColor: '#fde047', backdropArtwork: 'abstract-waves' },
           decorations: { cameraMotion: 'pan-right' },
@@ -385,12 +708,11 @@ function createFallbackDirectorPlan(prompt, durationSeconds, templateStyle = 'mo
           durationRatio: 1,
           layout: 'story-frame',
           mediaType: 'video',
-          characters: ['Mara', 'Ren'],
           narrationCue: 'The obstacle becomes impossible to ignore.',
-          sceneDescription: 'A sudden obstacle interrupts the work; Mara reacts sharply while Ren looks for another way forward.',
-          shotType: 'over-the-shoulder reaction shot',
-          imagePrompt: `Original 2D animated reaction shot for: ${cleanPrompt}. Over Mara's shoulder, show the object or plan going wrong in the environment and Ren reacting in the background. Strong readable expressions; do not make a portrait.`,
-          motionPrompt: `The object suddenly fails or changes; Mara recoils and Ren turns toward the consequence. Hold the reaction, then make a short pan to reveal what went wrong.`,
+          sceneDescription: 'A sudden obstacle changes the environment or disrupts the meaningful object; show the consequence in a clear, wide composition.',
+          shotType: 'wide action reveal',
+          imagePrompt: `Original 2D cinematic action frame for: ${cleanPrompt}. Show the meaningful object or environment changing unexpectedly, with any people small and integrated into the scene.`,
+          motionPrompt: `The meaningful object or environment changes unexpectedly; let the consequence unfold visibly, then move the camera to reveal what has changed.`,
           transition: { type: 'slide-push-left', durationFrames: 14 },
           canvas: { mode: 'story-cinema', background: '#080b14', textColor: '#ffffff', accentColor: '#fde047', backdropArtwork: 'abstract-waves' },
           decorations: { cameraMotion: 'pan-left' },
@@ -399,14 +721,11 @@ function createFallbackDirectorPlan(prompt, durationSeconds, templateStyle = 'mo
         {
           durationRatio: 1,
           layout: 'story-frame',
-          mediaType: 'animation',
-          characters: ['Mara', 'Ren'],
-          animationStyle: 'Stylized object transformation with hand-crafted, tactile movement',
+          mediaType: 'image',
           narrationCue: 'A visual turning point begins to change what seemed impossible.',
-          sceneDescription: 'Mara and Ren find a new approach and begin a coordinated attempt to change the situation.',
-          shotType: 'dynamic medium shot',
-          imagePrompt: `Original 2D animated turning-point frame for: ${cleanPrompt}. Mara and Ren share a quick look, then commit to a new idea beside the story object. Strong silhouettes, expressive faces, purposeful environment detail.`,
-          motionPrompt: `Mara realizes the new approach, signals to Ren, and they act together; the object visibly responds. Animate the acting beat with clean 2D timing and a brief camera push.`,
+          sceneDescription: 'A new approach begins to change the situation; frame the action and its visible effect on the object or surroundings.',
+          shotType: 'dynamic environmental shot',
+          imagePrompt: `Original 2D cinematic turning-point frame for: ${cleanPrompt}. Show a decisive action beside the story-significant object and the beginning of a visible change. Strong composition, expressive lighting, purposeful environment detail.`,
           transition: { type: 'zoom-through', durationFrames: 14 },
           canvas: { mode: 'story-cinema', background: '#080b14', textColor: '#ffffff', accentColor: '#fde047', backdropArtwork: 'abstract-waves' },
           decorations: { cameraMotion: 'slow-zoom-in' },
@@ -416,12 +735,11 @@ function createFallbackDirectorPlan(prompt, durationSeconds, templateStyle = 'mo
           durationRatio: 1,
           layout: 'story-frame',
           mediaType: 'video',
-          characters: ['Mara', 'Ren'],
           narrationCue: 'The final wide shot reveals what changed.',
-          sceneDescription: 'A wide resolution shows the changed location and the two friends sharing the result.',
+          sceneDescription: 'A wide resolution reveals how the location or meaningful object has changed.',
           shotType: 'wide closing shot',
-          imagePrompt: `Original 2D animated closing frame for: ${cleanPrompt}. Wide view of Mara and Ren with the story object in its changed state; the environment shows the visible payoff. Warm evening light and a satisfying final composition.`,
-          motionPrompt: `Mara and Ren share a relieved reaction as the camera drifts back to reveal the changed environment and the complete result.`,
+          imagePrompt: `Original 2D cinematic closing frame for: ${cleanPrompt}. Wide view of the story object in its changed state; the environment shows a clear visual payoff. Warm evening light and a satisfying final composition.`,
+          motionPrompt: `Let the environment settle as the camera drifts back to reveal the changed story object and the complete visual payoff.`,
           transition: { type: 'fade-black', durationFrames: 16 },
           canvas: { mode: 'story-cinema', background: '#050609', textColor: '#ffffff', accentColor: '#fde047', backdropArtwork: 'abstract-waves' },
           decorations: { cameraMotion: 'gentle-drift' },
@@ -539,7 +857,7 @@ function createFallbackDirectorPlan(prompt, durationSeconds, templateStyle = 'mo
     aspectRatio,
     title: shortTopic,
     visualStoryboard:
-      `Dynamic Motion Graphics sequence tailored to "${shortTopic}": staggered word cascade with floating character bubble, horizontal wipe to studio white split visual, orbital badge reveal, and chevron-open finale.`,
+      `Dynamic Motion Graphics sequence tailored to "${shortTopic}": establish the real subject, reveal its important details, then return to a clear visual of the subject in context.`,
     voiceoverScript: script,
     subtitles: script,
     suggestedVoice: isMusic ? 'Charon' : 'Puck',
@@ -551,19 +869,10 @@ function createFallbackDirectorPlan(prompt, durationSeconds, templateStyle = 'mo
       {
         durationRatio: 1,
         layout: 'bubble-stage',
-        sceneDescription: 'Bold vivid gradient canvas with word-by-word kinetic opening and floating character/icon bubbles.',
+        sceneDescription: `Opening editorial frame showing the real subject of "${cleanPrompt}" clearly, with its shape and materials visible beside the kinetic title.`,
         canvas: { mode: 'vibrant', background: `linear-gradient(135deg, ${accent} 0%, #0f172a 140%)`, textColor: '#ffffff', accentColor: '#fde047' },
         decorations: { cameraMotion: 'push' },
-        elements: [
-          { type: 'word-cascade', content: shortTopic, staggerStyle: 'staircase' },
-          {
-            type: 'bubble-cluster',
-            bubbles: [
-              { artwork: 'character-hero', imagePrompt: `Expressive stylized 3D portrait character representing: ${shortTopic}`, size: 'lg', x: 77, y: 36, bgColor: '#ffffff' },
-              { artwork: secondArt, size: 'md', x: 67, y: 66, bgColor: '#fde047' },
-            ],
-          },
-        ],
+        elements: [{ type: 'word-cascade', content: shortTopic, staggerStyle: 'staircase' }],
       },
       {
         durationRatio: 1,
