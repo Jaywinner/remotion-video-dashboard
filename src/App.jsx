@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 
 const STORAGE_KEY = 'remotion_studio_gemini_key';
 const RESUME_JOB_STORAGE_KEY = 'remotion_studio_story_resume_job';
+const ACTIVE_JOB_STORAGE_KEY = 'remotion_studio_active_job';
 const IMAGE_PROVIDER_STORAGE_KEY = 'remotion_studio_image_provider';
 const VOICEOVER_PROVIDER_STORAGE_KEY = 'remotion_studio_voiceover_provider';
 const CLOUDFLARE_ACCOUNT_STORAGE_KEY = 'remotion_studio_cloudflare_account';
@@ -108,6 +109,7 @@ export default function App() {
   const [activeVideo, setActiveVideo] = useState(null);
 
   const eventSourceRef = useRef(null);
+  const pollTimerRef = useRef(null);
   const verifyAbortRef = useRef(null);
   const cloudflareVerifyAbortRef = useRef(null);
   const audioInputRef = useRef(null);
@@ -156,8 +158,54 @@ export default function App() {
       })
       .catch(() => {});
 
+    const checkActiveJob = async (reconnectStream = false) => {
+      const savedActiveId = localStorage.getItem(ACTIVE_JOB_STORAGE_KEY);
+      if (!savedActiveId) return;
+      try {
+        const res = await fetch(`/api/jobs/${savedActiveId}`);
+        if (res.status === 404) {
+          localStorage.removeItem(ACTIVE_JOB_STORAGE_KEY);
+          return;
+        }
+        if (!res.ok) return;
+        const job = await res.json();
+        if (job.status === 'done' && job.video) {
+          localStorage.removeItem(ACTIVE_JOB_STORAGE_KEY);
+          localStorage.removeItem(RESUME_JOB_STORAGE_KEY);
+          setResumeJobId('');
+          setIsGenerating(false);
+          setProgress(100);
+          setProgressMessage(job.message || 'Video ready!');
+          setVideos((prev) => [job.video, ...prev.filter((v) => v.id !== job.video.id)]);
+          setActiveVideo(job.video);
+        } else if (job.status === 'running' || job.status === 'queued') {
+          setIsGenerating(true);
+          if (typeof job.progress === 'number') setProgress(job.progress);
+          if (job.message) setProgressMessage(job.message);
+          if (reconnectStream) connectToJob(savedActiveId, Boolean(localStorage.getItem(RESUME_JOB_STORAGE_KEY)));
+        } else if (job.status === 'error') {
+          localStorage.removeItem(ACTIVE_JOB_STORAGE_KEY);
+          setIsGenerating(false);
+          if (job.error) setError(job.error);
+        }
+      } catch {
+        // Ignore transient offline wakeup errors
+      }
+    };
+
+    checkActiveJob(true);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        checkActiveJob(false);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
     return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       eventSourceRef.current?.close();
+      if (pollTimerRef.current) clearInterval(pollTimerRef.current);
       verifyAbortRef.current?.abort();
       cloudflareVerifyAbortRef.current?.abort();
     };
@@ -416,6 +464,11 @@ export default function App() {
 
   function cancelGeneration() {
     eventSourceRef.current?.close();
+    if (pollTimerRef.current) {
+      clearInterval(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+    localStorage.removeItem(ACTIVE_JOB_STORAGE_KEY);
     setIsGenerating(false);
     setProgressMessage('Cancelled by user.');
     addLog('Cancelled by user.', 'err');
@@ -426,15 +479,18 @@ export default function App() {
       setResumeJobId(jobId);
       localStorage.setItem(RESUME_JOB_STORAGE_KEY, jobId);
     }
+    localStorage.setItem(ACTIVE_JOB_STORAGE_KEY, jobId);
 
     eventSourceRef.current?.close();
-    const es = new EventSource(`/api/jobs/${jobId}/stream`);
-    eventSourceRef.current = es;
+    if (pollTimerRef.current) {
+      clearInterval(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
 
     let lastStage = '';
     let lastLogAt = 0;
-    es.onmessage = (event) => {
-      const msg = JSON.parse(event.data);
+
+    const handleJobSnapshot = (msg, sourceStream) => {
       if (typeof msg.progress === 'number') {
         setProgress(Math.max(0, Math.min(100, msg.progress)));
       }
@@ -451,27 +507,71 @@ export default function App() {
       }
 
       if (msg.status === 'done' && msg.video) {
-        setVideos((prev) => [msg.video, ...prev]);
+        setVideos((prev) => [msg.video, ...prev.filter((v) => v.id !== msg.video.id)]);
         setActiveVideo(msg.video);
         setIsGenerating(false);
         setResumeJobId('');
         localStorage.removeItem(RESUME_JOB_STORAGE_KEY);
-        es.close();
+        localStorage.removeItem(ACTIVE_JOB_STORAGE_KEY);
+        sourceStream?.close();
+        if (pollTimerRef.current) {
+          clearInterval(pollTimerRef.current);
+          pollTimerRef.current = null;
+        }
       } else if (msg.status === 'error') {
         setError(msg.error || 'Video generation failed.');
         setIsGenerating(false);
-        es.close();
+        localStorage.removeItem(ACTIVE_JOB_STORAGE_KEY);
+        sourceStream?.close();
+        if (pollTimerRef.current) {
+          clearInterval(pollTimerRef.current);
+          pollTimerRef.current = null;
+        }
       }
     };
 
+    const startPollingFallback = () => {
+      if (pollTimerRef.current) return;
+      let consecutiveFailures = 0;
+      setProgressMessage((prev) => prev || 'Connection interrupted (mobile sleep/proxy); syncing progress...');
+      pollTimerRef.current = setInterval(async () => {
+        try {
+          const res = await fetch(`/api/jobs/${jobId}`);
+          if (res.status === 404) {
+            throw new Error(
+              resumable
+                ? 'Render instance restarted. Continue Story Mode to resume from the saved checkpoint.'
+                : 'Lost connection to the render job on the server.'
+            );
+          }
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          consecutiveFailures = 0;
+          const snapshot = await res.json();
+          handleJobSnapshot(snapshot, null);
+        } catch (pollErr) {
+          consecutiveFailures++;
+          if (consecutiveFailures >= 6) {
+            clearInterval(pollTimerRef.current);
+            pollTimerRef.current = null;
+            localStorage.removeItem(ACTIVE_JOB_STORAGE_KEY);
+            const errMsg = pollErr.message || 'Lost connection to the render stream.';
+            setError(errMsg);
+            addLog(errMsg, 'err');
+            setIsGenerating(false);
+          }
+        }
+      }, 2500);
+    };
+
+    const es = new EventSource(`/api/jobs/${jobId}/stream`);
+    eventSourceRef.current = es;
+    es.onmessage = (event) => {
+      const msg = JSON.parse(event.data);
+      handleJobSnapshot(msg, es);
+    };
     es.onerror = () => {
-      const errMsg = resumable
-        ? 'Lost connection to the render stream. Continue Story Mode to reconnect or resume from the last checkpoint.'
-        : 'Lost connection to the render stream. Check the server and reconnect if the job is still active.';
-      setError(errMsg);
-      addLog(errMsg, 'err');
-      setIsGenerating(false);
       es.close();
+      startPollingFallback();
     };
   }
 
@@ -1774,6 +1874,8 @@ export default function App() {
                 key={activeVideo.url}
                 className={`player-frame ${(activeVideo.aspectRatio === '9:16' || activeVideo.height > activeVideo.width) ? 'portrait' : ''}`}
                 controls
+                playsInline
+                preload="metadata"
                 autoPlay
                 src={activeVideo.url}
               />

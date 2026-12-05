@@ -1553,6 +1553,42 @@ app.post('/api/jobs/:id/continue', async (req, res) => {
   res.json({ jobId, alreadyRunning: false });
 });
 
+app.get('/api/jobs/:id', async (req, res) => {
+  const jobId = req.params.id;
+  let job = jobs.get(jobId);
+  if (!job) {
+    try {
+      const savedState = await readPersistedJob(jobId);
+      if (savedState) {
+        return res.json({
+          id: savedState.id,
+          status: savedState.status,
+          stage: savedState.stage,
+          message: savedState.message,
+          progress: savedState.progress || 0,
+          video: savedState.video || null,
+          error: savedState.error || null,
+          running: false,
+        });
+      }
+    } catch {
+      // Ignore read error and return 404
+    }
+    return res.status(404).json({ error: 'Job not found' });
+  }
+
+  return res.json({
+    id: job.id,
+    status: job.status,
+    stage: job.stage,
+    message: job.message,
+    progress: job.progress,
+    video: job.video || null,
+    error: job.error || null,
+    running: Boolean(job.running),
+  });
+});
+
 app.get('/api/jobs/:id/stream', (req, res) => {
   const job = jobs.get(req.params.id);
   if (!job) {
@@ -1562,6 +1598,7 @@ app.get('/api/jobs/:id/stream', (req, res) => {
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
   res.flushHeaders?.();
 
   res.write(
@@ -1579,8 +1616,17 @@ app.get('/api/jobs/:id/stream', (req, res) => {
     return res.end();
   }
 
+  const heartbeat = setInterval(() => {
+    if (res.writableEnded || job.status === 'done' || job.status === 'error') {
+      clearInterval(heartbeat);
+      return;
+    }
+    res.write(': keepalive\n\n');
+  }, 12000);
+
   job.clients.add(res);
   req.on('close', () => {
+    clearInterval(heartbeat);
     job.clients.delete(res);
   });
 });

@@ -631,6 +631,75 @@ fieldset {
   }
 }
 
+.studio-grid > * {
+  min-width: 0;
+}
+
+@media (max-width: 640px) {
+  .studio-shell {
+    padding: 16px 14px 36px;
+  }
+
+  .studio-header h1 {
+    font-size: 1.35rem;
+  }
+
+  .panel {
+    padding: 16px 14px;
+    border-radius: 12px;
+  }
+
+  .template-grid,
+  .two-col,
+  .mode-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .key-row {
+    flex-wrap: wrap;
+  }
+
+  .key-row input {
+    flex: 1 1 180px;
+    min-width: 0;
+  }
+
+  .tabs-bar {
+    flex-wrap: wrap;
+  }
+
+  .tab-btn {
+    flex: 1 1 auto;
+    justify-content: center;
+    padding: 8px 10px;
+    font-size: 0.88rem;
+  }
+
+  .video-meta {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .video-meta > div:last-child {
+    display: flex;
+    flex-wrap: wrap;
+    width: 100%;
+  }
+
+  .video-meta > div:last-child > * {
+    flex: 1 1 130px;
+  }
+
+  .player-frame.portrait {
+    max-width: 100%;
+    max-height: 70vh;
+  }
+
+  .action-row {
+    flex-direction: column;
+  }
+}
+
 /* Visual Storyboard & Audio Matcher styles */
 .storyboard-box {
   background: linear-gradient(135deg, rgba(56, 189, 248, 0.08) 0%, rgba(168, 85, 247, 0.05) 100%);
