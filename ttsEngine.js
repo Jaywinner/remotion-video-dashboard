@@ -115,6 +115,24 @@ const AURA_SPEAKERS = {
   Zephyr: 'stella',
 };
 
+function splitNarrationIntoChunks(text, maxChars = 850) {
+  const clean = String(text || '').trim();
+  if (clean.length <= maxChars) return clean ? [clean] : [];
+  const sentences = clean.match(/[^.!?]+[.!?]*\s*/g) || [clean];
+  const chunks = [];
+  let current = '';
+  for (const sentence of sentences) {
+    if ((current + sentence).trim().length > maxChars && current.trim()) {
+      chunks.push(current.trim());
+      current = sentence;
+    } else {
+      current += sentence;
+    }
+  }
+  if (current.trim()) chunks.push(current.trim());
+  return chunks;
+}
+
 export async function generateCloudflareVoiceover({
   accountId,
   apiToken,
@@ -124,28 +142,39 @@ export async function generateCloudflareVoiceover({
 }) {
   const endpoint =
     `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/run/@cf/deepgram/aura-1`;
-  const response = await fetch(endpoint, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiToken}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ text, speaker: AURA_SPEAKERS[voice] || 'zeus', encoding: 'mp3' }),
-    signal: AbortSignal.timeout(60000),
-  });
+  const chunks = splitNarrationIntoChunks(text, 850);
+  const buffers = [];
 
-  if (!response.ok) {
-    const data = await response.json().catch(() => ({}));
-    const details = Array.isArray(data.errors)
-      ? data.errors.map((item) => item?.message).filter(Boolean).join('; ')
-      : '';
-    throw new Error(details || `Cloudflare Aura narration failed (HTTP ${response.status}).`);
-  }
-  if (!response.headers.get('content-type')?.toLowerCase().includes('audio/')) {
-    throw new Error('Cloudflare Aura did not return an audio response.');
+  for (const chunkText of chunks) {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ text: chunkText, speaker: AURA_SPEAKERS[voice] || 'zeus', encoding: 'mp3' }),
+      signal: AbortSignal.timeout(60000),
+    });
+
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      const details = Array.isArray(data.errors)
+        ? data.errors.map((item) => item?.message).filter(Boolean).join('; ')
+        : '';
+      throw new Error(details || `Cloudflare Aura narration failed (HTTP ${response.status}).`);
+    }
+    if (!response.headers.get('content-type')?.toLowerCase().includes('audio/')) {
+      throw new Error('Cloudflare Aura did not return an audio response.');
+    }
+
+    const chunkBuffer = Buffer.from(await response.arrayBuffer());
+    if (!chunkBuffer.length) {
+      throw new Error('Cloudflare Aura returned an empty audio response.');
+    }
+    buffers.push(chunkBuffer);
   }
 
-  const audioBuffer = Buffer.from(await response.arrayBuffer());
+  const audioBuffer = Buffer.concat(buffers);
   if (!audioBuffer.length) {
     throw new Error('Cloudflare Aura returned an empty audio response.');
   }

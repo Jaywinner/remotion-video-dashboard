@@ -431,7 +431,11 @@ export async function populatePlanMediaAssets({
     errors: [],
   };
 
-  if (!plan || !Array.isArray(plan.scenes) || plan.scenes.length === 0) {
+  const isLongformPlan = Array.isArray(plan?.chapters) && plan.chapters.length > 1;
+  if (!plan || (!Array.isArray(plan.scenes) && !isLongformPlan)) {
+    return { plan, stats };
+  }
+  if (!isLongformPlan && (!Array.isArray(plan.scenes) || plan.scenes.length === 0)) {
     return { plan, stats };
   }
   const hasGemini = typeof apiKey === 'string' && Boolean(apiKey.trim());
@@ -491,7 +495,34 @@ export async function populatePlanMediaAssets({
     ? `One full-frame scene image from the same film as the other cuts: keep the subject's material, color grade, and lighting consistent. Use one clear focal subject, leave quiet negative space at the upper-left for a short label and along the bottom for subtitles, and include no separate graphic, diagram, label, or text. `
     : '';
 
-  plan.scenes.forEach((scene, sIdx) => {
+  if (isLongformPlan) {
+    plan.chapters.forEach((chapter, cIdx) => {
+      if (!Array.isArray(chapter?.scenes)) return;
+      chapter.scenes.forEach((scene, sIdx) => {
+        const scenePrompt =
+          scene.imagePrompt ||
+          [scene.sceneDescription, scene.narrationCue, chapter.title, plan.title]
+            .filter((detail) => typeof detail === 'string' && detail.trim())
+            .join('. ');
+        if (!scenePrompt) return;
+        scene.imagePrompt = scenePrompt;
+        const compiledPrompt = `${scenePrompt}. ${artStylePrefix}${visualGuide}${sceneCompositionGuide}`;
+        tasks.push({
+          kind: 'scene',
+          chapterIndex: cIdx,
+          sceneIndex: cIdx * 10 + sIdx,
+          target: scene,
+          field: 'imageUrl',
+          prompt: compiledPrompt,
+          characterNames: Array.isArray(scene.characters) ? scene.characters : [],
+          aspectRatio,
+          filenameBase: `ch-${cIdx + 1}-scene-${sIdx + 1}`,
+          filename: makeTaskFilename(`ch-${cIdx + 1}-scene-${sIdx + 1}`),
+        });
+      });
+    });
+  } else {
+    plan.scenes.forEach((scene, sIdx) => {
     const scenePrompt =
       scene.imagePrompt ||
       [scene.sceneDescription, scene.narrationCue, plan.visualStoryboard, plan.title]
@@ -584,6 +615,7 @@ export async function populatePlanMediaAssets({
       });
     }
   });
+  }
 
   const prioritizedTasks = [
     ...tasks.filter((task) => task.kind === 'scene'),
@@ -600,7 +632,10 @@ export async function populatePlanMediaAssets({
       return sceneTasks[taskIndex];
     });
   } else {
-    cappedTasks = prioritizedTasks.slice(0, templateStyle === 'story-mode' ? 8 : 6);
+    cappedTasks = prioritizedTasks.slice(
+      0,
+      isLongformPlan ? 60 : templateStyle === 'story-mode' ? 8 : 6
+    );
   }
   stats.totalImageTargets = cappedTasks.length;
   if (stats.totalImageTargets === 0) return { plan, stats };

@@ -502,7 +502,7 @@ async function runVideoJob(jobId, body, savedCheckpoint = null) {
           : undefined,
         imageProvider,
         hybridGeminiImageCount,
-        storyRenderMode: imageProvider === 'cloudflare' || (imageProvider === 'hybrid' && !geminiApiKey)
+        storyRenderMode: isLongform || imageProvider === 'cloudflare' || (imageProvider === 'hybrid' && !geminiApiKey)
           ? 'storyboard-images'
           : 'animated-video',
         cloudflareAccountId,
@@ -553,8 +553,13 @@ async function runVideoJob(jobId, body, savedCheckpoint = null) {
         }
       }
       if (resolvedStyle === 'story-mode') {
-        const unresolvedScenes = getUnresolvedStorySceneNumbers(plan.scenes);
-        const allowImageFallbackAnimation = imageProvider === 'hybrid' && unresolvedScenes.length === 0;
+        const scenesToValidate =
+          isLongform && Array.isArray(plan.chapters) && plan.chapters.length > 0
+            ? plan.chapters.flatMap((c) => (Array.isArray(c?.scenes) ? c.scenes : []))
+            : plan.scenes;
+        const unresolvedScenes = getUnresolvedStorySceneNumbers(scenesToValidate);
+        const allowImageFallbackAnimation =
+          isLongform || (imageProvider === 'hybrid' && unresolvedScenes.length === 0);
         const requiredMovingClips = mediaStats.totalVideoTargets > 0 && !allowImageFallbackAnimation
           ? Math.ceil(mediaStats.totalVideoTargets / 2)
           : 0;
@@ -609,6 +614,28 @@ async function runVideoJob(jobId, body, savedCheckpoint = null) {
     // ==========================================
     // MULTI-CHAPTER / LONG-FORM YOUTUBE FLOW
     // ==========================================
+    if (isLongform && (!Array.isArray(plan.chapters) || plan.chapters.length <= 1)) {
+      const targetMins = Math.max(2, Number(targetDurationMinutes) || 5);
+      const fallbackCount = Math.max(4, Math.min(12, Math.round(targetMins)));
+      const fullWords = String(plan.voiceoverScript || prompt || '').trim().split(/\s+/).filter(Boolean);
+      const baseScenes = Array.isArray(plan.scenes) && plan.scenes.length > 0 ? plan.scenes : [];
+      plan.chapters = Array.from({ length: fallbackCount }, (_, idx) => {
+        const start = Math.floor((idx * fullWords.length) / fallbackCount);
+        const end = Math.floor(((idx + 1) * fullWords.length) / fallbackCount);
+        const sliceText = fullWords.slice(start, end).join(' ') || `${plan.title || 'Chapter'} — Part ${idx + 1}.`;
+        const chapterScene = baseScenes[idx % Math.max(1, baseScenes.length)] || {
+          layout: resolvedStyle === 'story-mode' ? 'story-frame' : 'centered',
+          sceneDescription: `Chapter ${idx + 1}`,
+        };
+        return {
+          chapterNumber: idx + 1,
+          title: `Chapter ${idx + 1}`,
+          narration: sliceText,
+          scenes: alignNarrationToScenes([{ ...chapterScene }], sliceText),
+        };
+      });
+    }
+
     if (isLongform && plan.chapters && plan.chapters.length > 1) {
       const chapters = plan.chapters;
       const totalChapters = chapters.length;
@@ -620,6 +647,7 @@ async function runVideoJob(jobId, body, savedCheckpoint = null) {
         const chapterNum = i + 1;
         const savedChapter = chapterProgress[chapterNum] || {};
         const baseProgress = 15 + Math.round((i / totalChapters) * 75);
+        const chapterProgressSpan = Math.max(1, Math.round(75 / totalChapters));
 
         updateJob(jobId, {
           stage: `chapter-${chapterNum}`,
@@ -649,11 +677,14 @@ async function runVideoJob(jobId, body, savedCheckpoint = null) {
           }
         }
 
+        const chapterWordCount = Math.max(1, String(chapter.narration || '').trim().split(/\s+/).filter(Boolean).length);
+        const targetSecsPerChapter = Math.max(20, Math.round((Number(targetDurationMinutes) * 60) / totalChapters));
+        const estimatedSpokenSecs = Math.max(15, Math.round((chapterWordCount / 145) * 60));
         const chapterDuration = Number(savedChapter.duration) > 0
           ? Number(savedChapter.duration)
           : finalVoiceoverPath
-            ? Math.max(8, getAudioDuration(finalVoiceoverPath))
-            : Math.max(10, Math.ceil((chapter.narration.split(/\s+/).length / 150) * 60));
+            ? Math.max(10, getAudioDuration(finalVoiceoverPath))
+            : Math.max(targetSecsPerChapter, estimatedSpokenSecs);
         chapterProgress = {
           ...chapterProgress,
           [chapterNum]: {
@@ -664,6 +695,32 @@ async function runVideoJob(jobId, body, savedCheckpoint = null) {
         };
         await checkpointJob(jobId, { phase: 'chapter', plan, chapterProgress });
 
+        const alignedChapterScenes = Array.isArray(chapter.scenes) && chapter.scenes.length > 0
+          ? alignNarrationToScenes(chapter.scenes, chapter.narration)
+          : [
+              {
+                layout: resolvedStyle === 'story-mode' ? 'story-frame' : (chapter.layout || (i % 2 === 0 ? 'centered' : 'orbital-stage')),
+                narrationCue: chapter.narration,
+                durationRatio: chapterWordCount,
+                transition: chapter.transition || { type: 'cross-dissolve', durationFrames: 12 },
+                canvas: chapter.canvas || {
+                  mode: i % 2 === 0 ? 'vibrant' : 'light',
+                  background: i % 2 === 0 ? 'linear-gradient(135deg, #f43f5e 0%, #be123c 100%)' : '#ffffff',
+                  textColor: i % 2 === 0 ? '#ffffff' : '#0f172a',
+                  accentColor: plan.globalStyle?.primaryColor || '#ef233c',
+                },
+                decorations: chapter.decorations || { cameraMotion: 'push' },
+                elements: chapter.elements || [
+                  {
+                    type: 'kinetic-contrast',
+                    kicker: `Part ${chapterNum}`,
+                    kickerPosition: 'top',
+                    content: chapter.title,
+                  },
+                ],
+              },
+            ];
+
         const chapterProps = {
           aspectRatio: resolvedRatio,
           templateStyle: resolvedStyle,
@@ -671,27 +728,7 @@ async function runVideoJob(jobId, body, savedCheckpoint = null) {
           subtitles: chapter.narration,
           globalStyle: plan.globalStyle || { primaryColor: '#ef233c' },
           colorPalette: plan.colorPalette,
-          scenes: chapter.scenes || [
-            {
-              layout: chapter.layout || (i % 2 === 0 ? 'centered' : 'orbital-stage'),
-              transition: chapter.transition || { type: 'curtain-wipe-left', color: '#ef233c', durationFrames: 14 },
-              canvas: chapter.canvas || {
-                mode: i % 2 === 0 ? 'vibrant' : 'light',
-                background: i % 2 === 0 ? 'linear-gradient(135deg, #f43f5e 0%, #be123c 100%)' : '#ffffff',
-                textColor: i % 2 === 0 ? '#ffffff' : '#0f172a',
-                accentColor: plan.globalStyle?.primaryColor || '#ef233c',
-              },
-              decorations: chapter.decorations || { cameraMotion: 'push' },
-              elements: chapter.elements || [
-                {
-                  type: 'kinetic-contrast',
-                  kicker: `Part ${chapterNum}`,
-                  kickerPosition: 'top',
-                  content: chapter.title,
-                },
-              ],
-            },
-          ],
+          scenes: alignedChapterScenes,
         };
 
         const composition = await selectComposition({
@@ -711,9 +748,10 @@ async function runVideoJob(jobId, body, savedCheckpoint = null) {
           updateJob(jobId, {
             stage: `render-ch-${chapterNum}`,
             message: `Chapter ${chapterNum}/${totalChapters}: Rendering visuals (${chapterDuration}s)...`,
-            progress: baseProgress + 4,
+            progress: baseProgress + 1,
           });
 
+          let lastChapterSent = 0;
           await renderMedia({
             composition,
             serveUrl,
@@ -725,6 +763,16 @@ async function runVideoJob(jobId, body, savedCheckpoint = null) {
             outputLocation: rawChapterLocation,
             inputProps: chapterProps,
             ...(RENDER_CHROMIUM_OPTIONS ? { chromiumOptions: RENDER_CHROMIUM_OPTIONS } : {}),
+            onProgress: ({ progress, renderedFrames }) => {
+              const now = Date.now();
+              if (now - lastChapterSent < 1800 && progress < 1) return;
+              lastChapterSent = now;
+              updateJob(jobId, {
+                stage: `render-ch-${chapterNum}`,
+                message: `Chapter ${chapterNum}/${totalChapters}: Rendering frames (${renderedFrames}/${composition.durationInFrames}) · ${Math.round(progress * 100)}%`,
+                progress: Math.min(92, baseProgress + Math.round(progress * chapterProgressSpan)),
+              });
+            },
           });
           chapterProgress = {
             ...chapterProgress,
@@ -754,6 +802,7 @@ async function runVideoJob(jobId, body, savedCheckpoint = null) {
             outputPath: finalChapterLocation,
             bgMusicVolume: Number(bgMusicVolume) || 0.2,
           });
+          unlink(rawChapterLocation).catch(() => {});
           chapterProgress = {
             ...chapterProgress,
             [chapterNum]: {
@@ -785,6 +834,10 @@ async function runVideoJob(jobId, body, savedCheckpoint = null) {
         execSync(`ffmpeg -y -f concat -safe 0 -i "${concatListPath}" -c copy "${finalOutputLocation}"`, {
           stdio: 'pipe',
         });
+        unlink(concatListPath).catch(() => {});
+        for (const chPath of chapterVideos) {
+          unlink(chPath).catch(() => {});
+        }
         await checkpointJob(jobId, { phase: 'manifest', plan, longformVideoComplete: true });
       }
 

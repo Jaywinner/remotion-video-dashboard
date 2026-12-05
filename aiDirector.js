@@ -444,6 +444,296 @@ RETURN ONLY VALID JSON:
 }`;
 }
 
+async function requestDirectorRawText({
+  activeProvider,
+  apiKey,
+  cloudflareAccountId,
+  cloudflareApiToken,
+  systemInstruction,
+  promptInput,
+}) {
+  if (activeProvider === 'cloudflare') {
+    return requestCloudflareDirector({
+      accountId: cloudflareAccountId,
+      apiToken: cloudflareApiToken,
+      systemInstruction,
+      promptInput,
+    });
+  }
+
+  const client = new GoogleGenAI({ apiKey });
+  let interaction;
+  try {
+    interaction = await client.interactions.create({
+      model: DIRECTOR_MODEL,
+      system_instruction: systemInstruction,
+      input: promptInput,
+      store: false,
+    });
+  } catch (primaryErr) {
+    if (isProviderLimitError(primaryErr)) throw primaryErr;
+    console.warn(`Primary model (${DIRECTOR_MODEL}) failed, retrying with ${FALLBACK_MODEL}:`, primaryErr.message);
+    interaction = await client.interactions.create({
+      model: FALLBACK_MODEL,
+      system_instruction: systemInstruction,
+      input: promptInput,
+      store: false,
+    });
+  }
+  return extractInteractionText(interaction);
+}
+
+async function generateLongformDirectorPlan({
+  activeProvider,
+  requestedMode,
+  apiKey,
+  cloudflareAccountId,
+  cloudflareApiToken,
+  canUseGemini,
+  canUseCloudflare,
+  prompt,
+  targetDurationMinutes,
+  resolvedStyle,
+  resolvedRatio,
+}) {
+  const targetMinutes = Math.max(2, Math.min(30, Number(targetDurationMinutes) || 5));
+  const totalTargetWords = Math.round(targetMinutes * 145);
+  const chapterCount = Math.max(4, Math.min(24, Math.ceil(totalTargetWords / 170)));
+  const wordsPerChapter = Math.round(totalTargetWords / chapterCount);
+  const scenesPerChapter = chapterCount <= 6 ? 3 : 2;
+
+  const callJsonWithHybrid = async (sysPrompt, userPrompt) => {
+    try {
+      const raw = await requestDirectorRawText({
+        activeProvider,
+        apiKey,
+        cloudflareAccountId,
+        cloudflareApiToken,
+        systemInstruction: sysPrompt,
+        promptInput: userPrompt,
+      });
+      if (!raw) throw new Error('Empty longform response');
+      return JSON.parse(extractDirectorJsonString(raw));
+    } catch (err) {
+      if (requestedMode === 'hybrid') {
+        const backupProvider = activeProvider === 'cloudflare' ? 'gemini' : 'cloudflare';
+        const hasBackup = backupProvider === 'gemini' ? canUseGemini : canUseCloudflare;
+        if (hasBackup) {
+          const raw = await requestDirectorRawText({
+            activeProvider: backupProvider,
+            apiKey,
+            cloudflareAccountId,
+            cloudflareApiToken,
+            systemInstruction: sysPrompt,
+            promptInput: userPrompt,
+          });
+          if (!raw) throw new Error('Empty longform backup response');
+          return JSON.parse(extractDirectorJsonString(raw));
+        }
+      }
+      throw err;
+    }
+  };
+
+  // Stage 1: Master Blueprint & Chapter Outlines
+  const outlineSystem = `You are an elite long-form ${resolvedStyle === 'story-mode' ? 'animated film director' : 'YouTube documentary director'}.
+Return ONLY valid JSON (no markdown fences) planning a full ${targetMinutes}-minute cohesive multi-chapter video (${chapterCount} sequential chapters, ~${totalTargetWords} spoken words total).
+Schema:
+{
+  "title": "<Compelling title>",
+  "visualStoryboard": "<Overall visual arc across all ${chapterCount} chapters>",
+  "suggestedVoice": "Charon" | "Puck" | "Kore" | "Aoede" | "Leda" | "Fenrir" | "Orus" | "Zephyr",
+  "suggestedTone": "storytelling and narrative" | "warm and conversational" | "dramatic and intense",
+  "soundDesign": { "genre": "cinematic" | "lofi" | "inspiring" | "synthwave" | "trap", "moodDescription": "<Score feel>", "tempoBpm": 90, "scale": "minor" | "major", "beatStyle": "cinematic-pulse" },
+  "visualDirection": { "artStyle": "<Cohesive style>", "colorPalette": ["#fde047", "#38bdf8", "#0f172a"], "recurringMotifs": ["<Motif 1>", "<Motif 2>"] },
+  "recurringCharacters": [{ "name": "<Optional original character>", "visualDescription": "<Stable visual appearance>" }],
+  "globalStyle": { "primaryColor": "#38bdf8", "fontFamily": "Inter, system-ui, sans-serif" },
+  "colorPalette": ["#38bdf8", "#f59e0b", "#0f172a"],
+  "chapterOutlines": [
+    { "chapterNumber": 1, "title": "<Chapter title>", "arcSummary": "<Specific narrative beat & details>", "keyVisualSubject": "<Concrete primary setting/objects>" }
+  ]
+}`;
+
+  const outlineUser = `Template: ${resolvedStyle.toUpperCase()} (${resolvedRatio}), Target Duration: ${targetMinutes} minutes (${chapterCount} chapters, ~${wordsPerChapter} words per chapter).
+Topic / Concept:
+"""${prompt}"""
+Generate ALL ${chapterCount} sequential "chapterOutlines" covering opening hook, progressive story/explanation chapters, climax/insight, and satisfying finale.`;
+
+  const blueprint = await callJsonWithHybrid(outlineSystem, outlineUser);
+  const rawOutlines = Array.isArray(blueprint?.chapterOutlines) && blueprint.chapterOutlines.length > 0
+    ? blueprint.chapterOutlines.slice(0, chapterCount)
+    : [];
+  while (rawOutlines.length < chapterCount) {
+    const idx = rawOutlines.length + 1;
+    rawOutlines.push({
+      chapterNumber: idx,
+      title: `Chapter ${idx}: Continuing ${blueprint?.title || 'the Journey'}`,
+      arcSummary: `Deepen the exploration of ${prompt} in chapter ${idx} of ${chapterCount}.`,
+      keyVisualSubject: `Distinct environment and concrete objects for chapter ${idx}`,
+    });
+  }
+
+  // Stage 2: Expand full spoken prose & scene-by-scene prompts in batches of 3 chapters
+  const expandedChapters = [];
+  const CHAPTER_BATCH = 3;
+  for (let i = 0; i < rawOutlines.length; i += CHAPTER_BATCH) {
+    const batch = rawOutlines.slice(i, i + CHAPTER_BATCH);
+    const chapterSystem = `You expand chapters for a ${targetMinutes}-minute ${resolvedStyle === 'story-mode' ? 'story film' : 'documentary'}.
+STRICT REQUIREMENTS:
+- Write COMPLETE, continuous, natural spoken narration for EACH chapter in this batch: aim for ~${wordsPerChapter} words per chapter (minimum ${Math.round(wordsPerChapter * 0.78)} words per chapter). NEVER summarize!
+- Split each chapter's narration into ${scenesPerChapter} consecutive "scenes", where each scene has an exact "narrationCue" covering that portion of the chapter's spoken text and a concrete "imagePrompt" depicting what is literally spoken in "narrationCue".
+- Return ONLY valid JSON matching:
+{
+  "chapters": [
+    {
+      "chapterNumber": 1,
+      "title": "<Chapter title>",
+      "narration": "<Full ~${wordsPerChapter}-word spoken narration text>",
+      "scenes": [
+        {
+          "layout": "${resolvedStyle === 'story-mode' ? 'story-frame' : 'centered'}",
+          "mediaType": "image",
+          "narrationCue": "<Exact consecutive excerpt from narration>",
+          "sceneDescription": "<Specific visual moment matching narrationCue>",
+          "imagePrompt": "<Concrete full-frame image depicting the exact subject/objects spoken in narrationCue>",
+          "visualLabel": "<2 to 4 word label>",
+          "transition": { "type": "cross-dissolve", "durationFrames": 12 },
+          "canvas": { "mode": "${resolvedStyle === 'story-mode' ? 'story-cinema' : 'editorial'}", "background": "${resolvedStyle === 'story-mode' ? '#050609' : '#0f172a'}", "textColor": "#ffffff", "accentColor": "#38bdf8", "backdropArtwork": "abstract-waves" },
+          "decorations": { "cameraMotion": "slow-zoom-in" },
+          "elements": []
+        }
+      ]
+    }
+  ]
+}`;
+
+    const chapterUser = `Film Title: "${blueprint.title || prompt}"
+Style: ${blueprint.visualDirection?.artStyle || resolvedStyle}
+${Array.isArray(blueprint.recurringCharacters) && blueprint.recurringCharacters.length ? `Characters: ${blueprint.recurringCharacters.map((c) => `${c.name} (${c.visualDescription})`).join('; ')}` : ''}
+Core Topic: """${prompt}"""
+
+Expand ONLY these ${batch.length} chapter(s) (write ~${wordsPerChapter} words of rich spoken narration per chapter, with ${scenesPerChapter} concrete scenes per chapter):
+${JSON.stringify(batch, null, 2)}`;
+
+    let batchChapters = [];
+    try {
+      const batchResp = await callJsonWithHybrid(chapterSystem, chapterUser);
+      batchChapters = Array.isArray(batchResp?.chapters) ? batchResp.chapters : [];
+    } catch (batchErr) {
+      console.warn(`Longform chapter batch ${i + 1} note:`, batchErr.message);
+    }
+
+    for (let j = 0; j < batch.length; j++) {
+      const outline = batch[j];
+      const ch = batchChapters[j] || {};
+      let narration = cleanScriptString(ch.narration || '');
+      let wordCount = narration.split(/\s+/).filter(Boolean).length;
+
+      // Single expansion retry if the model returned a tiny summary instead of full chapter prose
+      if (wordCount < Math.round(wordsPerChapter * 0.55)) {
+        try {
+          const expandResp = await callJsonWithHybrid(
+            `Expand this single chapter into ~${wordsPerChapter} words of vivid spoken narration with ZERO summaries or headings inside "narration", plus ${scenesPerChapter} visual scenes matching each segment. Return ONLY JSON { "narration": "...", "scenes": [...] }.`,
+            `Topic: ${prompt}\nChapter Title: ${outline.title}\nSummary/Draft: ${narration || outline.arcSummary}\nTarget minimum spoken words: ${Math.round(wordsPerChapter * 0.85)}.`
+          );
+          const expandedText = cleanScriptString(expandResp?.narration || '');
+          if (expandedText.split(/\s+/).filter(Boolean).length > wordCount) {
+            narration = expandedText;
+            if (Array.isArray(expandResp?.scenes) && expandResp.scenes.length > 0) {
+              ch.scenes = expandResp.scenes;
+            }
+          }
+        } catch {
+          // Keep existing narration if expansion call fails
+        }
+      }
+
+      if (!narration) {
+        narration = `${outline.title}. ${outline.arcSummary}`;
+      }
+
+      let rawScenes = Array.isArray(ch.scenes) && ch.scenes.length > 0
+        ? ch.scenes
+        : Array.from({ length: scenesPerChapter }, (_, sIdx) => ({
+            layout: resolvedStyle === 'story-mode' ? 'story-frame' : 'centered',
+            mediaType: 'image',
+            sceneDescription: `${outline.keyVisualSubject || outline.arcSummary} (part ${sIdx + 1})`,
+            imagePrompt: `${outline.keyVisualSubject || outline.arcSummary}. Cinematic frame ${sIdx + 1}.`,
+            transition: { type: 'cross-dissolve', durationFrames: 12 },
+            canvas: {
+              mode: resolvedStyle === 'story-mode' ? 'story-cinema' : 'dark',
+              background: '#050609',
+              textColor: '#ffffff',
+              accentColor: blueprint.globalStyle?.primaryColor || '#38bdf8',
+              backdropArtwork: 'abstract-waves',
+            },
+            decorations: { cameraMotion: SCENE_CAMERA_MOTIONS[(i + j + sIdx) % SCENE_CAMERA_MOTIONS.length] },
+            elements: [],
+          }));
+
+      rawScenes = rawScenes.map((s) => ({
+        ...s,
+        layout: resolvedStyle === 'story-mode' ? 'story-frame' : (s.layout || 'centered'),
+        mediaType: 'image',
+        elements: Array.isArray(s.elements) ? s.elements : [],
+      }));
+
+      const enriched = ensureSceneImagePrompts(
+        {
+          templateStyle: resolvedStyle,
+          title: ch.title || outline.title,
+          visualDirection: blueprint.visualDirection,
+          voiceoverScript: narration,
+          subtitles: narration,
+          scenes: alignNarrationToScenes(rawScenes, narration),
+        },
+        prompt
+      );
+
+      expandedChapters.push({
+        chapterNumber: outline.chapterNumber || expandedChapters.length + 1,
+        title: ch.title || outline.title,
+        narration,
+        scenes: enriched.scenes,
+      });
+    }
+  }
+
+  const fullScript = expandedChapters.map((c) => c.narration).join(' ');
+  const soundDesign = blueprint?.soundDesign || inferSoundDesignFromPrompt(prompt, resolvedStyle);
+  soundDesign.matchedTrack = matchAudioTrack(prompt, soundDesign);
+
+  const previewScenes = expandedChapters.flatMap((c) => c.scenes).slice(0, 8);
+  const assembled = {
+    templateStyle: resolvedStyle,
+    aspectRatio: resolvedRatio,
+    planningProvider: activeProvider,
+    title: blueprint?.title || cleanScriptString(prompt).split(/\s+/).slice(0, 6).join(' '),
+    visualStoryboard: blueprint?.visualStoryboard || `A ${targetMinutes}-minute ${expandedChapters.length}-chapter film exploring ${cleanScriptString(prompt).slice(0, 120)}.`,
+    visualDirection: blueprint?.visualDirection || {
+      artStyle: resolvedStyle === 'story-mode'
+        ? 'Original 2D cinematic illustration with expressive linework and painterly lighting'
+        : 'Photorealistic documentary visuals',
+      colorPalette: blueprint?.colorPalette || ['#38bdf8', '#f59e0b', '#0f172a'],
+      recurringMotifs: blueprint?.visualDirection?.recurringMotifs || [],
+    },
+    recurringCharacters: Array.isArray(blueprint?.recurringCharacters) ? blueprint.recurringCharacters : [],
+    voiceoverScript: fullScript,
+    subtitles: fullScript,
+    suggestedVoice: blueprint?.suggestedVoice || 'Charon',
+    suggestedTone: blueprint?.suggestedTone || 'storytelling and narrative',
+    soundDesign,
+    globalStyle: blueprint?.globalStyle || { primaryColor: '#38bdf8', fontFamily: 'Inter, system-ui, sans-serif' },
+    colorPalette: blueprint?.colorPalette || ['#38bdf8', '#f59e0b', '#0f172a'],
+    totalChapters: expandedChapters.length,
+    estimatedMinutes: targetMinutes,
+    chapters: expandedChapters,
+    scenes: previewScenes,
+  };
+
+  return assembled;
+}
+
 /**
  * AI Director: Supports both "motion-graphics" and "story-mode" templates.
  */
@@ -481,6 +771,22 @@ export async function directVideoPrompt({
       : requestedMode === 'hybrid'
         ? (canUseCloudflare ? 'cloudflare' : 'gemini')
         : 'gemini';
+
+  if (isLongform) {
+    return generateLongformDirectorPlan({
+      activeProvider,
+      requestedMode,
+      apiKey,
+      cloudflareAccountId,
+      cloudflareApiToken,
+      canUseGemini,
+      canUseCloudflare,
+      prompt,
+      targetDurationMinutes,
+      resolvedStyle,
+      resolvedRatio,
+    });
+  }
 
   const systemInstruction =
     resolvedStyle === 'story-mode' ? buildStoryModeInstruction() : buildMotionGraphicsInstruction();

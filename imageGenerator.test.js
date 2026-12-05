@@ -415,3 +415,59 @@ test('scene image prompts place the concrete spoken subject before style instruc
     await rm(outputDir, { recursive: true, force: true });
   }
 });
+
+
+test('populatePlanMediaAssets generates per-chapter scene images for long-form multi-chapter plans', async () => {
+  const outputDir = await mkdtemp(join(os.tmpdir(), 'longform-chapters-media-'));
+  const jpegBytes = Buffer.alloc(512);
+  jpegBytes.set([0xff, 0xd8, 0xff]);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({
+    ok: true,
+    headers: { get: () => 'application/json' },
+    json: async () => ({ result: { image: jpegBytes.toString('base64') } }),
+  });
+
+  try {
+    const plan = {
+      title: 'Long Documentary',
+      scenes: [],
+      chapters: [
+        {
+          chapterNumber: 1,
+          title: 'Chapter 1',
+          scenes: [
+            { sceneDescription: 'Seed planted in dark soil.', imagePrompt: 'Close-up seed in soil.' },
+            { sceneDescription: 'Morning mist over barn.', imagePrompt: 'Wide shot wooden barn in mist.' },
+          ],
+        },
+        {
+          chapterNumber: 2,
+          title: 'Chapter 2',
+          scenes: [
+            { sceneDescription: 'Green shoots rising.', imagePrompt: 'Fresh green shoots in sunlight.' },
+          ],
+        },
+      ],
+    };
+
+    const result = await populatePlanMediaAssets({
+      apiKey: '',
+      plan,
+      outputDir,
+      baseUrl: '/generated/longform-test',
+      templateStyle: 'motion-graphics',
+      imageProvider: 'cloudflare',
+      cloudflareAccountId: 'test-account',
+      cloudflareApiToken: 'test-token',
+    });
+
+    assert.equal(result.stats.imagesGenerated, 3);
+    assert.match(plan.chapters[0].scenes[0].imageUrl, /ch-1-scene-1\.jpg$/);
+    assert.match(plan.chapters[0].scenes[1].imageUrl, /ch-1-scene-2\.jpg$/);
+    assert.match(plan.chapters[1].scenes[0].imageUrl, /ch-2-scene-1\.jpg$/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await rm(outputDir, { recursive: true, force: true });
+  }
+});

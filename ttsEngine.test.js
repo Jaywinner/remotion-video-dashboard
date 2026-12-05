@@ -110,3 +110,39 @@ test('generateHybridVoiceover falls back to Cloudflare Aura MP3 when Gemini TTS 
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+
+test('Cloudflare Aura splits long narration >850 chars across chunks and concatenates MP3 audio', async () => {
+  const originalFetch = globalThis.fetch;
+  const directory = await mkdtemp(join(tmpdir(), 'aura-chunk-test-'));
+  const outputPath = join(directory, 'long-chapter.mp3');
+  const chunk1 = Buffer.from([0x49, 0x44, 0x33, 0x01]);
+  const chunk2 = Buffer.from([0xff, 0xfb, 0x90, 0x02]);
+  let requests = 0;
+
+  globalThis.fetch = async () => {
+    requests++;
+    return new Response(requests === 1 ? chunk1 : chunk2, {
+      status: 200,
+      headers: { 'content-type': 'audio/mpeg' },
+    });
+  };
+
+  try {
+    const longSentence = 'The farmer walked down the dew-covered trail before sunrise. ';
+    const longText = longSentence.repeat(20); // ~1200 chars -> 2 chunks
+    await generateCloudflareVoiceover({
+      accountId: 'account-id',
+      apiToken: 'test-token',
+      text: longText,
+      voice: 'Charon',
+      outputPath,
+    });
+
+    assert.equal(requests, 2);
+    assert.deepEqual(await readFile(outputPath), Buffer.concat([chunk1, chunk2]));
+  } finally {
+    globalThis.fetch = originalFetch;
+    await rm(directory, { recursive: true, force: true });
+  }
+});

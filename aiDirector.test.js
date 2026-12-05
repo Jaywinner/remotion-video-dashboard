@@ -217,3 +217,69 @@ test('motion-graphics plans align narrationCue, word-weighted durationRatio, and
   const secondPass = ensureSceneImagePrompts(plan, 'a farmer becomes rich');
   assert.equal(secondPass.scenes[2].imagePrompt, plan.scenes[2].imagePrompt);
 });
+
+
+test('longform planning produces multi-chapter scripts and scenes targeting requested minutes', async () => {
+  const originalFetch = globalThis.fetch;
+  let callIndex = 0;
+  globalThis.fetch = async (url, options) => {
+    const body = JSON.parse(options.body);
+    callIndex++;
+    if (callIndex === 1) {
+      return new Response(JSON.stringify({
+        success: true,
+        result: {
+          response: JSON.stringify({
+            title: '15-Minute Farming Empire',
+            visualStoryboard: 'Chaptered journey from small plot to harvest.',
+            chapterOutlines: Array.from({ length: 13 }, (_, idx) => ({
+              chapterNumber: idx + 1,
+              title: `Chapter ${idx + 1}`,
+              arcSummary: `Stage ${idx + 1} detailed farm story.`,
+              keyVisualSubject: `Tractor and green field stage ${idx + 1}`,
+            })),
+          }),
+        },
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+
+    const chapterMatches = [...body.messages[1].content.matchAll(/"chapterNumber":\s*(\d+)/g)].map((m) => Number(m[1]));
+    const longWords = Array.from({ length: 160 }, (_, w) => `word${w + 1}`).join(' ');
+    return new Response(JSON.stringify({
+      success: true,
+      result: {
+        response: JSON.stringify({
+          chapters: (chapterMatches.length ? chapterMatches : [1]).map((num) => ({
+            chapterNumber: num,
+            title: `Chapter ${num}`,
+            narration: `Chapter ${num} begins clearly. ${longWords}`,
+            scenes: [
+              { sceneDescription: `Chapter ${num} field opening.`, imagePrompt: `Field scene ${num} part 1.` },
+              { sceneDescription: `Chapter ${num} harvest payoff.`, imagePrompt: `Harvest scene ${num} part 2.` },
+            ],
+          })),
+        }),
+      },
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+
+  try {
+    const plan = await directVideoPrompt({
+      planningProvider: 'cloudflare',
+      cloudflareAccountId: 'account-id',
+      cloudflareApiToken: 'test-token',
+      prompt: 'A farmer builds a sustainable agricultural empire.',
+      templateStyle: 'story-mode',
+      isLongform: true,
+      targetDurationMinutes: 15,
+    });
+
+    assert.equal(plan.totalChapters, 13);
+    assert.equal(plan.chapters.length, 13);
+    assert.equal(plan.estimatedMinutes, 15);
+    assert.ok(plan.chapters.every((ch) => ch.scenes.length >= 2 && ch.scenes[0].narrationCue));
+    assert.ok(plan.voiceoverScript.split(/\s+/).length > 1800);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

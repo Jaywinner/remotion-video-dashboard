@@ -1358,6 +1358,33 @@ export default function App() {
                     )}
                   </div>
 
+                  {/* Long-Form Chapter Breakdown Summary */}
+                  {Array.isArray(directorPlan.chapters) && directorPlan.chapters.length > 1 && (
+                    <div className="storyboard-box" style={{ borderColor: 'rgba(16, 185, 129, 0.35)' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                        <strong style={{ color: '#10b981', margin: 0 }}>
+                          📚 Long-Form Multi-Chapter Outline ({directorPlan.chapters.length} Chapters)
+                        </strong>
+                        <span className="badge-tag">
+                          ~{directorPlan.estimatedMinutes || targetDurationMinutes}m target ·{' '}
+                          {directorPlan.chapters.reduce((sum, ch) => sum + String(ch.narration || '').split(/\s+/).filter(Boolean).length, 0)} words
+                        </span>
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 190, overflowY: 'auto' }}>
+                        {directorPlan.chapters.map((ch, cIdx) => (
+                          <div key={cIdx} style={{ fontSize: '0.78rem', padding: '6px 8px', background: 'rgba(0,0,0,0.28)', borderRadius: 6 }}>
+                            <strong style={{ color: '#e2e8f0', display: 'inline', textTransform: 'none', marginRight: 6 }}>
+                              Ch {cIdx + 1}: {ch.title}
+                            </strong>
+                            <span style={{ color: '#94a3b8' }}>
+                              ({String(ch.narration || '').split(/\s+/).filter(Boolean).length} words · {ch.scenes?.length || 1} scenes)
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   {/* 5. Detailed Scene-by-Scene Visual Breakdown & Descriptions */}
                   {directorPlan.scenes && directorPlan.scenes.length > 0 && (
                     <div>
