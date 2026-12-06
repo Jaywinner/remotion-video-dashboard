@@ -466,11 +466,25 @@ async function runVideoJob(jobId, body, savedCheckpoint = null) {
     const chosenVoice = voice || plan.suggestedVoice || 'Charon';
     const chosenStyle = voiceStyle || plan.suggestedTone || 'storytelling and narrative';
 
+    const motionGraphicsHasVectorScenes =
+      resolvedStyle === 'motion-graphics' &&
+      !isLongform &&
+      Array.isArray(plan.scenes) &&
+      plan.scenes.length > 0 &&
+      plan.scenes.every((s) => Array.isArray(s?.elements) && s.elements.length > 0 && !s?.imagePrompt);
+
     if (isLocalRemotion) {
       updateJob(jobId, {
         stage: 'artwork',
         message: 'Building the pen, exploded parts, and labels in one Remotion visual system...',
         progress: 18,
+      });
+      await checkpointJob(jobId, { phase: 'voiceover', plan });
+    } else if (resolvedStyle === 'motion-graphics' && (includeAiVisuals === false || motionGraphicsHasVectorScenes)) {
+      updateJob(jobId, {
+        stage: 'artwork',
+        message: 'Rendering crisp Apple-style vector geometry, UI cards & kinetic typography scenes...',
+        progress: 20,
       });
       await checkpointJob(jobId, { phase: 'voiceover', plan });
     } else if (includeAiVisuals !== false) {
@@ -541,7 +555,11 @@ async function runVideoJob(jobId, body, savedCheckpoint = null) {
       }
       if (resolvedStyle === 'motion-graphics' && !isLongform && !isLocalRemotion) {
         const scenesWithoutImages = plan.scenes
-          .map((scene, index) => (!scene.imageUrl ? index + 1 : null))
+          .map((scene, index) =>
+            !scene.imageUrl && (!Array.isArray(scene.elements) || scene.elements.length === 0)
+              ? index + 1
+              : null
+          )
           .filter((sceneNumber) => sceneNumber !== null);
         if (scenesWithoutImages.length > 0) {
           const providerIssue = mediaStats.errors[0]

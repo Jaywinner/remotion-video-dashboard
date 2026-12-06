@@ -70,7 +70,7 @@ export default function App() {
   const [renderQuality, setRenderQuality] = useState('fast'); // 'fast' | 'high'
   const [templateStyle, setTemplateStyle] = useState('motion-graphics'); // 'motion-graphics' | 'story-mode'
   const [aspectRatio, setAspectRatio] = useState('16:9'); // '16:9' | '9:16'
-  const [includeAiVisuals, setIncludeAiVisuals] = useState(true);
+  const [includeAiVisuals, setIncludeAiVisuals] = useState(false);
 
   // Reviewed / Extracted Plan State
   const [directorPlan, setDirectorPlan] = useState(null);
@@ -376,6 +376,7 @@ export default function App() {
     setTemplateStyle(nextStyle);
     setAspectRatio(nextStyle === 'story-mode' ? '9:16' : '16:9');
     if (nextStyle === 'story-mode') setIncludeAiVisuals(true);
+    else setIncludeAiVisuals(false);
     if (directorPlan && directorPlan.templateStyle !== nextStyle) {
       setDirectorPlan(null);
       setAnalyzedPrompt('');
@@ -1133,9 +1134,7 @@ export default function App() {
                       ? '🎬 One visual source: Remotion pen animation'
                       : templateStyle === 'story-mode'
                       ? 'Generate Story Scenes'
-                        : imageProvider === 'cloudflare' || imageProvider === 'hybrid'
-                          ? 'Use one generated scene image per cut'
-                          : 'Use generated scene images (up to 3 key scenes)'}
+                        : 'Optional: Also fetch AI images for storyboard cards'}
                   </label>
                   {hasCurrentLocalRemotionPlan && (
                     <span className="hint" style={{ fontSize: '0.72rem' }}>
@@ -1145,12 +1144,8 @@ export default function App() {
                   {templateStyle === 'motion-graphics' && !hasCurrentLocalRemotionPlan && (
                     <span className="hint" style={{ fontSize: '0.72rem' }}>
                       {includeAiVisuals
-                        ? imageProvider === 'hybrid'
-                          ? `Hybrid mode uses Gemini for up to ${hybridGeminiImageCount} key scene image(s) + voiceover, and Cloudflare FLUX for remaining cuts (with automatic fallback if either hits quota); Remotion animates the final MP4.`
-                          : imageProvider === 'cloudflare'
-                            ? `Each cut uses one FLUX image as its subject visual. Remotion adds camera movement, restrained scene labels, transitions, and synchronized subtitles; narration uses ${voiceoverProvider === 'cloudflare' ? 'Cloudflare Aura' : voiceoverProvider === 'gemini' ? 'Gemini' : 'no generated speech'}.`
-                            : `Each cut uses one generated image as its subject visual. Remotion adds camera movement, restrained scene labels, transitions, and synchronized subtitles; narration uses ${voiceoverProvider === 'cloudflare' ? 'Cloudflare Aura' : voiceoverProvider === 'gemini' ? 'Gemini' : 'no generated speech'}.`
-                        : `AI images are off. Remotion will animate the planned motion-graphics scenes with subtitles; narration uses ${voiceoverProvider === 'cloudflare' ? 'Cloudflare Aura' : voiceoverProvider === 'gemini' ? 'Gemini' : 'no generated speech'}.`}
+                        ? `Motion Graphics with optional AI scene cards enabled; Remotion animates every cut in ${aspectRatio} (${aspectRatio === '9:16' ? 'Portrait' : 'Landscape'}) using ${voiceoverProvider === 'hybrid' ? 'Hybrid Gemini + Cloudflare' : voiceoverProvider === 'cloudflare' ? 'Cloudflare Aura' : voiceoverProvider === 'gemini' ? 'Gemini' : 'captions'}.`
+                        : `Apple / Minimalist Motion Graphics mode: sleek studio-light & dark-glow kinetic text, vector metaphors, frosted UI cards, and drafting grids rendered natively in ${aspectRatio} (${aspectRatio === '9:16' ? 'Portrait' : 'Landscape'}) without AI photo clutter.`}
                     </span>
                   )}
                   {templateStyle === 'story-mode' && (

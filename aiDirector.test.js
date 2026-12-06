@@ -283,3 +283,30 @@ test('longform planning produces multi-chapter scripts and scenes targeting requ
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test('motion-graphics plans with vector/UI elements keep clean elements without forcing stock-photo imagePrompts', () => {
+  const plan = ensureSceneImagePrompts({
+    templateStyle: 'motion-graphics',
+    voiceoverScript: 'Master every move. Build instant clarity.',
+    scenes: [
+      {
+        sceneDescription: 'Studio light kinetic focus headline.',
+        canvas: { mode: 'studio-light', background: '#f3f4f6', textColor: '#111827', accentColor: '#ef4444' },
+        elements: [{ type: 'kinetic-focus', content: 'Master every move.', highlightWord: 'move.' }],
+      },
+      {
+        sceneDescription: 'Obsidian glowing orb waveform.',
+        canvas: { mode: 'obsidian-glow', background: '#090b10', textColor: '#ffffff', accentColor: '#3b82f6' },
+        elements: [{ type: 'orb-waveform', content: 'Instant Clarity', highlightWord: 'Clarity' }],
+      },
+    ],
+  }, 'Master every move');
+
+  assert.equal(plan.scenes[0].imagePrompt, '');
+  assert.equal(plan.scenes[1].imagePrompt, '');
+  assert.equal(plan.scenes[0].elements[0].type, 'kinetic-focus');
+  assert.equal(plan.scenes[1].elements[0].type, 'orb-waveform');
+  assert.equal(plan.scenes[0].narrationCue, 'Master every move.');
+  assert.equal(plan.scenes[1].narrationCue, 'Build instant clarity.');
+});
