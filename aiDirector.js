@@ -148,10 +148,17 @@ function getSceneElementDetails(scene) {
     details.push(
       element.kicker,
       element.content,
-      element.subcontent
+      element.subcontent,
+      element.topText,
+      element.bottomText
     );
     for (const card of Array.isArray(element.cards) ? element.cards : []) {
       if (card && typeof card === 'object') details.push(card.title, card.caption);
+    }
+    for (const layer of Array.isArray(element.layers) ? element.layers : []) {
+      if (layer && typeof layer === 'object') {
+        details.push(layer.kicker, layer.text, layer.title, layer.label, layer.caption);
+      }
     }
   }
   return details
@@ -295,55 +302,82 @@ export function ensureSceneImagePrompts(plan, sourcePrompt = '') {
 }
 
 function buildMotionGraphicsInstruction() {
-  return `You are a world-class Apple-style / minimalist motion-graphics director crafting sleek animated explainer reels, SaaS/product showcases, and philosophy/mindset shorts (think Apple keynotes, Stripe/Linear product motion, and minimalist monochrome geometric animation).
+  return `You are a world-class Apple Keynote / Stripe / minimalist geometric motion-graphics director.
 
-SELECTED TEMPLATE: "motion-graphics"
+CRITICAL DESIGN RULE — ZERO TEMPLATES, 100% BESPOKE INVENTION:
+- NEVER reuse canned sample layouts, generic placeholder names, or stock metaphors! Every single video you direct must invent an ORIGINAL visual language, domain-matched color system, custom-drawn SVG geometry, and bespoke UI/typographic compositions uniquely conceived for THAT exact topic and spoken script.
+- Treat the clean craft of Apple product launches, Stripe/Linear UI motion, and minimalist monochrome philosophy shorts purely as your QUALITY STANDARD (generous negative space, 1 clear visual focal idea per cut, smooth blur-to-sharp word typography, subtle frosted glass borders, crisp floating shadows, smooth lighting contrast) — NEVER as a cookie-cutter template!
 
-CORE AESTHETIC (CRITICAL):
-- Motion Graphics uses crisp vector geometry, frosted glass UI cards, glowing radial orbs, animated waveforms, architectural drafting grids, and smooth kinetic typography — NOT cluttered AI stock photo slideshows!
-- Alternate cleanly across minimalist high-contrast canvas modes (never repeat the same canvas mode or element type twice in a row):
-  * "studio-light": Soft Apple studio off-white (#f3f4f6) with crisp dark ink (#111827) and one clean accent color (#ef4444, #2563eb, #ec4899, #d97706).
-  * "drafting-grid": Light blueprint/studio paper (#ececee) with subtle 1px square grid lines + 3D shadow-casting vector objects.
-  * "obsidian-glow": Deep obsidian (#090b10) with ambient radial glow + crisp white typography and electric blue/emerald/gold vector graphics.
-  * "dark": Pure minimalist obsidian (#0a0b0e) with high-contrast thin white geometry and clean center typography.
+CANVAS & ATMOSPHERE VARIATION (NEVER REPEAT CONSECUTIVELY):
+Choose a cohesive custom palette per video ("colorPalette") and vary lighting cleanly from cut to cut:
+- "studio-light": Soft studio paper (#f3f4f6 / #f8fafc / custom warm cream) with dark ink (#111827), optional "haloRings": true, and subtle glowing "ambientOrbs".
+- "drafting-grid": Architectural studio grid (#ececee) with custom "gridSize" (e.g., 72-96) + floating drop-shadowed custom objects ("shadow": true).
+- "obsidian-glow" or "dark": Deep obsidian (#080a0f / custom dark slate) with volumetric "ambientOrbs": [{ x: 50, y: 45, radius: 560, color: "<accent>", opacity: 0.28 }] and razor-sharp white typography + luminous geometry.
 
-STRICT RULES:
-1. VOICEOVER SCRIPT & EXACT PHRASE LOCK:
-   - Write natural spoken narration in "voiceoverScript" (NO camera directions or meta-instructions).
-   - Split ALL exact words of "voiceoverScript" sequentially into consecutive "narrationCue" strings across 4 to 6 tight cuts (~1.5s–3.5s per cut) without skipping or repeating words.
-   - Synchronize EVERY visual cut directly to what the narrator says in that cut's "narrationCue"!
+TWO GENERATIVE MOTION COMPOSERS (INVENT CUSTOM GRAPHICS FROM SCRATCH ON EVERY CUT):
 
-2. MOTION-GRAPHICS ELEMENT PALETTE (REQUIRED ON EVERY SCENE):
-   Put 1 rich centerpiece element inside "elements": [] on every scene, rotating across these exact archetypes:
-   - "kinetic-focus": Soft radial halo rings behind smooth blur-to-sharp sentence-case typography with 1 highlighted keyword!
-     { type: "kinetic-focus", content: "<Exact short phrase or narrationCue>", highlightWord: "<1 punchy word>", subcontent: "<Optional short subline>" }
-   - "vector-metaphor": Minimalist top text + animated SVG vector centerpiece + bottom payoff text (for concepts, contrast, choices, growth, design, tools!):
-     { type: "vector-metaphor", topText: "<First half of spoken phrase>", bottomText: "<Payoff second half of spoken phrase>", metaphor: "interlocking-rings" | "decision-tree" | "stepping-stones" | "light-beam" | "trajectory-line" | "drafting-objects", iconKind: "hammer" | "prism" | "curve" | "rocket" | "wallet" | "gear" | "chart" | "clock" }
-   - "notification-stack": 3D tilting smartphone + cascading frosted glass notification cards relevant to the topic:
-     { type: "notification-stack", content: "<Phone header>", notifications: [{ name: "<Sender>", message: "<Topic-specific alert>", time: "18:20", glowColor: "#10b981" }] }
-   - "orb-waveform": Headline + animated equalizer waveform + luminous 3D glowing sphere inside halo rings (great for instant replies, speed, AI, sound, impact):
-     { type: "orb-waveform", content: "<2-4 word headline>", highlightWord: "<Last word>" }
-   - "glass-app-card": Frosted glass UI squircle card:
-     * Menu variant: { type: "glass-app-card", variant: "menu", content: "<Header e.g. Business>", items: ["<Step 1>", "<Step 2>", "<Step 3>", "<Step 4>"] }
-     * Stat pill variant: { type: "glass-app-card", variant: "stat-pill", kicker: "<Label>", content: "<Detail>", progressPercent: 78 }
-   - "media-window": Clean dark video player card scrubbing a progress bar OR frosted search bar typing a query:
-     { type: "media-window", variant: "player" | "search", content: "<Video caption or search query>", subcontent: "<Title below or above>" }
-   - "bento-grid": Multi-card showcase grid gently drifting in perspective:
-     { type: "bento-grid", cards: [{ title: "<Short card title>", caption: "<Short 3-5 word detail>", accentColor: "#2563eb" }] }
-   - "hero-statement": Big bold closing statement:
-     { type: "hero-statement", content: "<Punchy final line>", styleVariant: "soft-fade-word" | "wide-cinematic" }
+1) "vector-canvas" — Author completely NEW animated SVG artwork per scene depicting THIS scene's exact metaphor, diagram, object, mechanism, or physical flow (viewBox "0 0 800 460"):
+{
+  "type": "vector-canvas",
+  "topText": "<Optional opening half of spoken phrase>",
+  "bottomText": "<Optional payoff second half>",
+  "highlightWord": "<1 keyword>",
+  "typographyStyle": "blur-cascade" | "tracking-settle" | "clean-fade",
+  "backdropGlow": { "color": "accent", "radius": 520, "cx": 50, "cy": 50, "intensity": 0.24 },
+  "defs": [{ "id": "g1", "type": "linearGradient", "stops": [{ "offset": "0%", "color": "accent" }, { "offset": "100%", "color": "secondary" }] }],
+  "shapes": [
+    {
+      "kind": "circle" | "ellipse" | "rect" | "line" | "path" | "polygon" | "polyline" | "text",
+      "cx": 400, "cy": 230, "r": 80, "d": "<Custom SVG path>", "points": "<polygon pts>",
+      "fill": "none" | "accent" | "secondary" | "ink" | "glass" | "url(#g1)" | "<#hex>",
+      "stroke": "accent" | "ink" | "<#hex>", "strokeWidth": 2.5,
+      "shadow": true, "glow": true,
+      "animate": {
+        "entry": "draw" | "spring-pop" | "slide-up" | "slide-left" | "scale-in" | "fade",
+        "delay": 0, "duration": 22,
+        "loop": "float" | "orbit" | "rotate" | "pulse" | "breathe" | "wave" | "pendulum" | "dash-flow" | "tick",
+        "speed": 1, "amplitude": 8, "orbitRadius": 48
+      }
+    }
+  ]
+}
+TIPS for unforgettable custom "vector-canvas" art:
+- Layer 6 to 14 complementary SVG primitives with staggered "delay" (0, 4, 8, 12...) so the illustration builds in rhythm with narration!
+- Combine structural outlines ("entry": "draw"), sculpted/shadowed main shapes ("shadow": true, "loop": "float"), traveling signals along curved splines ("kind": "path", "loop": "dash-flow"), and orbiting focal particles ("loop": "orbit").
 
-3. SMOOTH CINEMA TRANSITIONS:
-   Set "transition.type" on scenes 2+ cleanly from: "cross-dissolve" | "zoom-through" | "slide-push-up" | "slide-push-left" | "fade-black" (durationFrames: 12).
+2) "motion-stage" — Compose custom spatial UI, data telemetry, product views, device showcases, and kinetic typography from composable blocks tailored uniquely to THIS prompt:
+{
+  "type": "motion-stage",
+  "arrangement": "center-stack" | "split-horizontal" | "split-vertical" | "bento-custom",
+  "deviceFrame": "none" | "phone" | "browser",
+  "tilt3d": { "rotateX": 4, "rotateY": -8, "rotateZ": 0 },
+  "layers": [
+    // Mix & match ANY topic-relevant layers with staggered "delayFrames" and "enterMotion": "blur-in" | "spring-up" | "slide-left" | "scale-pop":
+    { "kind": "headline", "kicker": "<Short context>", "text": "<Key spoken line>", "highlightWord": "<word>", "revealStyle": "blur-cascade" | "mask-up" | "tracking-settle" | "word-pop", "size": "xl" | "lg" | "md" },
+    { "kind": "glass-panel", "title": "<Domain-specific header>", "badge": "<Status>", "caption": "<Detail>", "glow": true, "layers": [/* Nested child layers! */], "shapes": [/* Optional mini custom SVG! */] },
+    { "kind": "stat-bar", "label": "<Topic metric>", "valueText": "<Real value>", "targetPercent": 84, "styleVariant": "pill-slider" | "big-kpi" },
+    { "kind": "list-item", "title": "<Topic event/step/item>", "subtitle": "<Detail>", "badge": "<Tag>", "activeHighlight": true },
+    { "kind": "typing-bar", "text": "<Topic-specific query/command>", "badge": "<Action>" },
+    { "kind": "sparkline", "label": "<Metric trend>", "valueText": "+42%", "points": [12, 18, 16, 32, 48, 76, 92] },
+    { "kind": "equalizer", "barCount": 14, "barHeight": 68 },
+    { "kind": "halo-orb", "orbSize": 180 },
+    { "kind": "inline-vector", "viewBox": "0 0 600 320", "shapes": [/* Custom topic-specific SVG! */] }
+  ]
+}
 
-4. NO FULL-SCREEN AI STOCK PHOTO CLUTTER:
-   Keep "imagePrompt" omitted or empty on Motion Graphics scenes so the native Remotion vector geometry, UI cards, and kinetic typography render razor-sharp at 30fps!
+PACING, SCRIPT & SYNC RULES:
+- Write natural, crisp spoken narration in "voiceoverScript" (zero camera instructions).
+- Split ALL exact words of "voiceoverScript" consecutively into 4 to 6 tight cuts ("narrationCue", ~1.5s-3.5s per cut) without skipping or repeating a single word.
+- Every cut's visual concept MUST directly embody what the narrator says in THAT cut's "narrationCue".
+- Never repeat the same "canvas.mode" or same composition structure on consecutive cuts. Contrast typographic hero cuts with custom vector cuts and bespoke UI/data stages.
+- Vary smooth transitions across cuts ("cross-dissolve" | "zoom-through" | "slide-push-up" | "slide-push-left" | "fade-black", durationFrames: 12).
+- Keep "imagePrompt" omitted/empty on Motion Graphics scenes so Remotion renders pure razor-sharp 30fps motion graphics without cluttered stock photos.
 
 RETURN ONLY VALID JSON:
 {
   "templateStyle": "motion-graphics",
   "title": "<Punchy 3-6 word title>",
-  "visualStoryboard": "<Summary of visual pacing, canvas contrast shifts, and animated UI/vector beats>",
+  "visualStoryboard": "<Narrative summary of the bespoke visual system designed uniquely for this topic>",
   "voiceoverScript": "<Pure spoken narration only>",
   "subtitles": "<Same clean narration text>",
   "suggestedVoice": "Charon" | "Puck" | "Kore" | "Aoede" | "Leda" | "Fenrir" | "Orus" | "Zephyr",
@@ -355,17 +389,23 @@ RETURN ONLY VALID JSON:
     "scale": "major" | "minor",
     "beatStyle": "lofi-groove" | "cinematic-pulse" | "piano-melody" | "synth-arpeggio" | "trap-pulse"
   },
-  "globalStyle": { "primaryColor": "<Hex>", "fontFamily": "Inter, system-ui, sans-serif" },
+  "globalStyle": { "primaryColor": "<Domain-matched Hex>", "fontFamily": "Inter, system-ui, sans-serif" },
   "colorPalette": ["<Hex 1>", "<Hex 2>", "<Hex 3>"],
   "scenes": [
     {
-      "narrationCue": "<Exact consecutive spoken phrase from voiceoverScript>",
-      "sceneDescription": "<Brief motion-graphics choreography note>",
+      "narrationCue": "<Exact consecutive excerpt from voiceoverScript>",
+      "sceneDescription": "<Custom motion choreography invented for this beat>",
       "decorations": { "cameraMotion": "push" },
       "transition": { "type": "cross-dissolve", "durationFrames": 12 },
-      "canvas": { "mode": "studio-light", "background": "#f3f4f6", "textColor": "#111827", "accentColor": "#ef4444" },
+      "canvas": { "mode": "studio-light", "background": "#f3f4f6", "textColor": "#111827", "accentColor": "<Hex>", "haloRings": true },
       "elements": [
-        { "type": "kinetic-focus", "content": "Build something remarkable.", "highlightWord": "remarkable." }
+        {
+          "type": "motion-stage",
+          "arrangement": "center-stack",
+          "layers": [
+            { "kind": "headline", "text": "<Topic-specific opening line>", "highlightWord": "<Word>", "revealStyle": "blur-cascade", "size": "xl" }
+          ]
+        }
       ]
     }
   ]
@@ -591,7 +631,7 @@ STRICT REQUIREMENTS:
 - Write COMPLETE, continuous, natural spoken narration for EACH chapter in this batch: aim for ~${wordsPerChapter} words per chapter (minimum ${Math.round(wordsPerChapter * 0.78)} words per chapter). NEVER summarize!
 - Split each chapter's narration into ${scenesPerChapter} consecutive "scenes", where each scene has an exact "narrationCue" covering that portion of the chapter's spoken text.
 ${resolvedStyle === 'motion-graphics'
-  ? `- For EACH Motion Graphics scene, provide clean Apple-style / minimalist vector animation in "elements": choosing from "kinetic-focus", "vector-metaphor" (interlocking-rings | decision-tree | stepping-stones | light-beam | trajectory-line | drafting-objects), "orb-waveform", "glass-app-card", "media-window", or "bento-grid", alternating "studio-light", "drafting-grid", and "obsidian-glow" canvas modes.`
+  ? `- For EACH Motion Graphics scene, invent a unique bespoke animation (NEVER reuse canned templates!) using "vector-canvas" (custom animated SVG shapes: circle, ellipse, rect, line, path, polygon with entry: draw/spring-pop/slide-up and loop: float/orbit/dash-flow/pulse/rotate + topText/bottomText) OR "motion-stage" (custom layout with arrangement, optional deviceFrame: none/phone/browser, and topic-specific layers: headline with revealStyle blur-cascade/mask-up/tracking-settle, glass-panel, stat-bar, list-item, typing-bar, sparkline, equalizer, halo-orb, inline-vector). Vary "studio-light", "drafting-grid", and "obsidian-glow" canvas modes so no two consecutive cuts share the same look.`
   : `- Provide a concrete "imagePrompt" depicting what is literally spoken in "narrationCue".`}
 - Return ONLY valid JSON matching:
 {
@@ -610,7 +650,7 @@ ${resolvedStyle === 'motion-graphics'
           "transition": { "type": "cross-dissolve", "durationFrames": 12 },
           "canvas": { "mode": "${resolvedStyle === 'story-mode' ? 'story-cinema' : 'obsidian-glow'}", "background": "${resolvedStyle === 'story-mode' ? '#050609' : '#090b10'}", "textColor": "#ffffff", "accentColor": "#38bdf8", "backdropArtwork": "abstract-waves" },
           "decorations": { "cameraMotion": "slow-zoom-in" },
-          "elements": ${resolvedStyle === 'motion-graphics' ? '[{ "type": "kinetic-focus", "content": "<Key phrase from narrationCue>", "highlightWord": "<Keyword>" }]' : '[]'}
+          "elements": ${resolvedStyle === 'motion-graphics' ? '[{ "type": "motion-stage", "arrangement": "center-stack", "layers": [{ "kind": "headline", "text": "<Key phrase from narrationCue>", "highlightWord": "<Keyword>", "revealStyle": "blur-cascade", "size": "xl" }] }]' : '[]'}
         }
       ]
     }
@@ -804,7 +844,7 @@ export async function directVideoPrompt({
   const promptInput =
     resolvedStyle === 'story-mode'
       ? `Target Template: STORY MODE (${resolvedRatio}, ~${isLongform ? targetDurationMinutes + 'm' : durationSeconds + 's'}).\nUser Story Concept:\n"""${prompt}"""\nAuthor the voiceover, visualDirection, an optional small original cast only if useful, and ${isLongform ? '5 to 8' : '4 to 5'} sequential scenes. ${activeProvider !== 'gemini' && requestedMode !== 'hybrid' ? 'Use images for every scene; Remotion will animate the stills with camera movement and transitions.' : 'Choose at most one video/animation scene for the most dynamic turning point and use images for all other beats.'} Build scenes around distinct locations, actions, objects, and reveals; no presenter or avatar. Make narrationCue segments cover the voiceover in order.`
-      : `Target Template: MOTION GRAPHICS (${resolvedRatio}, ~${durationSeconds} seconds).\nUser Direction:\n"""${prompt}"""\nAuthor 4 to 6 sleek Apple-style / minimalist animated cuts matching the spoken phrases word-for-word, alternating between "studio-light", "drafting-grid", "obsidian-glow", and "dark" canvases with rich centerpiece "elements" ("kinetic-focus", "vector-metaphor", "notification-stack", "orb-waveform", "glass-app-card", "media-window", "bento-grid").`;
+      : `Target Template: MOTION GRAPHICS (${resolvedRatio}, ~${durationSeconds} seconds).\nUser Direction:\n"""${prompt}"""\nAuthor 4 to 6 completely original, zero-template animated cuts tailored directly to THIS prompt and ${resolvedRatio} frame. Use "vector-canvas" (bespoke procedural SVG shapes & motion physics) and "motion-stage" (custom spatial UI, telemetry, typing inputs, or blur-to-sharp typography layers) — never repeat canned layouts or placeholder copy across cuts, and match every spoken phrase word-for-word.`;
 
   try {
     let rawText;
@@ -1160,79 +1200,127 @@ function createFallbackDirectorPlan(prompt, durationSeconds, templateStyle = 'mo
   }
 
   const words = cleanPrompt.split(/\s+/).filter(Boolean);
-  const shortTopic = words.slice(0, 5).join(' ') || 'Master Your Craft';
+  const shortTopic = words.slice(0, 5).join(' ') || 'Design Your Focus';
   const script = quoteMatch ? quoteMatch[1] : cleanPrompt;
   const accent = isTech ? '#3b82f6' : isMusic ? '#a855f7' : isGrowthOrBiz ? '#10b981' : '#ef4444';
+  const secondaryAccent = isTech ? '#06b6d4' : isMusic ? '#ec4899' : isGrowthOrBiz ? '#f59e0b' : '#f97316';
+  const keyWords = extractSpokenKeywords(cleanPrompt);
+  const focusKeyword = keyWords[0] || words[words.length - 1] || 'Focus';
+  const secondKeyword = keyWords[1] || words[Math.min(1, words.length - 1)] || 'Clarity';
   const splitHalf = Math.max(2, Math.floor(words.length / 2));
   const topHalf = words.slice(0, splitHalf).join(' ') || shortTopic;
-  const bottomHalf = words.slice(splitHalf).join(' ') || 'every single day.';
+  const bottomHalf = words.slice(splitHalf).join(' ') || 'built with intention.';
 
   return {
     templateStyle: 'motion-graphics',
     aspectRatio,
     title: shortTopic,
     visualStoryboard:
-      `Apple-style / minimalist geometric Motion Graphics sequence for "${shortTopic}": studio blur-in kinetic typography, dark glowing orb waveform, drafting-grid 3D objects, and orbital/tree vector metaphor.`,
+      `Bespoke Apple-style & minimalist generative Motion Graphics system tailored specifically for "${shortTopic}" (${aspectRatio}).`,
     voiceoverScript: script,
     subtitles: script,
     suggestedVoice: isMusic ? 'Charon' : 'Puck',
     suggestedTone: isMusic ? 'storytelling and narrative' : 'warm and conversational',
     soundDesign,
     globalStyle: { primaryColor: accent, fontFamily: 'Inter, system-ui, sans-serif' },
-    colorPalette: [accent, '#3b82f6', '#090b10'],
+    colorPalette: [accent, secondaryAccent, '#090b10'],
     scenes: alignNarrationToScenes(
       [
         {
           durationRatio: 1,
           layout: 'centered',
-          sceneDescription: 'Studio light radial blur-to-sharp headline reveal.',
-          canvas: { mode: 'studio-light', background: '#f3f4f6', textColor: '#111827', accentColor: accent },
+          sceneDescription: `Studio light blur-cascade kinetic reveal opening "${shortTopic}".`,
+          canvas: { mode: 'studio-light', background: '#f3f4f6', textColor: '#111827', accentColor: accent, haloRings: true },
           decorations: { cameraMotion: 'push' },
           elements: [
-            { type: 'kinetic-focus', content: shortTopic, highlightWord: words[words.length - 1] || shortTopic },
-          ],
-        },
-        {
-          durationRatio: 1,
-          layout: 'centered',
-          sceneDescription: 'Deep obsidian canvas with pulsing waveform and luminous glowing orb.',
-          transition: { type: 'cross-dissolve', durationFrames: 12 },
-          canvas: { mode: 'obsidian-glow', background: '#090b10', textColor: '#ffffff', accentColor: '#3b82f6' },
-          decorations: { cameraMotion: 'slow-zoom-in' },
-          elements: [
-            { type: 'orb-waveform', content: isTech ? 'Instant Clarity' : 'Pure Focus', highlightWord: isTech ? 'Clarity' : 'Focus' },
-          ],
-        },
-        {
-          durationRatio: 1,
-          layout: 'centered',
-          sceneDescription: 'Architectural drafting grid with floating geometric 3D-shaded tools and shadow depth.',
-          transition: { type: 'slide-push-up', durationFrames: 12 },
-          canvas: { mode: 'drafting-grid', background: '#ececee', textColor: '#111827', accentColor: accent },
-          decorations: { cameraMotion: 'drift' },
-          elements: [
             {
-              type: 'vector-metaphor',
-              topText: topHalf,
-              bottomText: 'crafted step by step',
-              metaphor: 'drafting-objects',
-              iconKind: /wallet|money|cash|rich|bank/i.test(prompt) ? 'wallet' : 'prism',
+              type: 'motion-stage',
+              arrangement: 'center-stack',
+              layers: [
+                {
+                  kind: 'headline',
+                  kicker: focusKeyword.toUpperCase(),
+                  text: shortTopic,
+                  highlightWord: words[words.length - 1] || focusKeyword,
+                  revealStyle: 'blur-cascade',
+                  size: 'xl',
+                },
+              ],
             },
           ],
         },
         {
           durationRatio: 1,
           layout: 'centered',
-          sceneDescription: 'Minimalist monochrome obsidian vector metaphor closing cleanly.',
+          sceneDescription: `Deep obsidian bespoke signal/trajectory composition illustrating ${focusKeyword}.`,
+          transition: { type: 'cross-dissolve', durationFrames: 12 },
+          canvas: {
+            mode: 'obsidian-glow',
+            background: '#090b10',
+            textColor: '#ffffff',
+            accentColor: accent,
+            secondaryColor: secondaryAccent,
+            ambientOrbs: [{ x: 50, y: 48, radius: 520, color: accent, opacity: 0.28 }],
+          },
+          decorations: { cameraMotion: 'slow-zoom-in' },
+          elements: [
+            {
+              type: 'vector-canvas',
+              topText: topHalf,
+              bottomText: `${focusKeyword} -> ${secondKeyword}`,
+              highlightWord: focusKeyword,
+              viewBox: '0 0 800 460',
+              shapes: [
+                { kind: 'path', d: 'M140 280 C 260 120, 520 340, 660 150', stroke: 'accent', strokeWidth: 4, fill: 'none', glow: true, animate: { entry: 'draw', loop: 'dash-flow', duration: 24 } },
+                { kind: 'circle', cx: 140, cy: 280, r: 16, fill: 'paper', stroke: 'accent', strokeWidth: 4, animate: { entry: 'spring-pop', delay: 2 } },
+                { kind: 'circle', cx: 400, cy: 225, r: 22, fill: 'accent', glow: true, animate: { entry: 'spring-pop', delay: 8, loop: 'pulse', amplitude: 10 } },
+                { kind: 'circle', cx: 660, cy: 150, r: 28, fill: 'none', stroke: 'secondary', strokeWidth: 3, animate: { entry: 'spring-pop', delay: 14, loop: 'orbit', orbitRadius: 12 } },
+              ],
+            },
+          ],
+        },
+        {
+          durationRatio: 1,
+          layout: 'centered',
+          sceneDescription: `Drafting grid custom workspace panel tracking ${secondKeyword} in real time.`,
+          transition: { type: 'slide-push-up', durationFrames: 12 },
+          canvas: { mode: 'drafting-grid', background: '#ececee', textColor: '#111827', accentColor: accent, gridSize: 80 },
+          decorations: { cameraMotion: 'drift' },
+          elements: [
+            {
+              type: 'motion-stage',
+              arrangement: aspectRatio === '9:16' ? 'center-stack' : 'split-horizontal',
+              tilt3d: { rotateX: 3, rotateY: -6 },
+              layers: [
+                {
+                  kind: 'glass-panel',
+                  title: shortTopic,
+                  badge: focusKeyword.toUpperCase(),
+                  glow: true,
+                  layers: [
+                    { kind: 'sparkline', label: `${secondKeyword} trajectory`, valueText: 'Live', points: [16, 26, 24, 48, 62, 88] },
+                    { kind: 'stat-bar', label: focusKeyword, valueText: 'Aligned', targetPercent: 86, styleVariant: 'pill-slider' },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+        {
+          durationRatio: 1,
+          layout: 'centered',
+          sceneDescription: `Minimalist dark closing stage locking in "${bottomHalf}".`,
           transition: { type: 'zoom-through', durationFrames: 12 },
-          canvas: { mode: 'dark', background: '#090b10', textColor: '#ffffff', accentColor: accent },
+          canvas: { mode: 'dark', background: '#090b10', textColor: '#ffffff', accentColor: secondaryAccent },
           decorations: { cameraMotion: 'pull' },
           elements: [
             {
-              type: 'vector-metaphor',
-              topText: 'Every deliberate step',
-              bottomText: bottomHalf,
-              metaphor: 'interlocking-rings',
+              type: 'motion-stage',
+              arrangement: 'center-stack',
+              layers: [
+                { kind: 'typing-bar', text: shortTopic, badge: secondKeyword },
+                { kind: 'headline', text: bottomHalf, highlightWord: words[words.length - 1] || secondKeyword, revealStyle: 'tracking-settle', size: 'lg', delayFrames: 6 },
+              ],
             },
           ],
         },

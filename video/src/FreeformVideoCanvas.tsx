@@ -66,8 +66,112 @@ export interface BubbleItem {
   bgColor?: string;
 }
 
+export interface VectorDef {
+  id: string;
+  type?: 'linearGradient' | 'radialGradient';
+  x1?: string;
+  y1?: string;
+  x2?: string;
+  y2?: string;
+  stops: Array<{ offset: string; color: string; opacity?: number }>;
+}
+
+export interface VectorShape {
+  kind: 'circle' | 'ellipse' | 'rect' | 'line' | 'path' | 'polygon' | 'polyline' | 'text';
+  cx?: number;
+  cy?: number;
+  r?: number;
+  rx?: number;
+  ry?: number;
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+  x1?: number;
+  y1?: number;
+  x2?: number;
+  y2?: number;
+  d?: string;
+  points?: string;
+  text?: string;
+  fontSize?: number;
+  fontWeight?: number;
+  textAnchor?: 'start' | 'middle' | 'end';
+  fill?: string;
+  stroke?: string;
+  strokeWidth?: number;
+  strokeDasharray?: string;
+  strokeLinecap?: 'butt' | 'round' | 'square';
+  opacity?: number;
+  transformOrigin?: string;
+  shadow?: boolean | { dx?: number; dy?: number; blur?: number; opacity?: number };
+  glow?: boolean | { color?: string; blur?: number };
+  animate?: {
+    entry?: 'draw' | 'spring-pop' | 'fade' | 'slide-up' | 'slide-down' | 'slide-left' | 'slide-right' | 'scale-in' | 'none';
+    delay?: number;
+    duration?: number;
+    loop?: 'float' | 'rotate' | 'orbit' | 'pulse' | 'breathe' | 'wave' | 'pendulum' | 'dash-flow' | 'tick' | 'none';
+    speed?: number;
+    amplitude?: number;
+    orbitRadius?: number;
+    orbitCenterX?: number;
+    orbitCenterY?: number;
+    startAngle?: number;
+  };
+}
+
+export interface MotionLayer {
+  kind:
+    | 'headline'
+    | 'glass-panel'
+    | 'stat-bar'
+    | 'list-item'
+    | 'typing-bar'
+    | 'sparkline'
+    | 'equalizer'
+    | 'halo-orb'
+    | 'inline-vector';
+  text?: string;
+  kicker?: string;
+  subtext?: string;
+  highlightWord?: string;
+  revealStyle?: 'blur-cascade' | 'mask-up' | 'tracking-settle' | 'word-pop';
+  size?: 'xl' | 'lg' | 'md' | 'sm';
+  italic?: boolean;
+  align?: 'left' | 'center' | 'right';
+  title?: string;
+  subtitle?: string;
+  badge?: string;
+  meta?: string;
+  caption?: string;
+  valueText?: string;
+  label?: string;
+  targetPercent?: number;
+  styleVariant?: 'pill-slider' | 'ring-gauge' | 'bar-meter' | 'big-kpi';
+  activeHighlight?: boolean;
+  placeholder?: string;
+  points?: number[];
+  barCount?: number;
+  barHeight?: number;
+  orbSize?: number;
+  accentColor?: string;
+  width?: string | number;
+  colSpan?: number;
+  delayFrames?: number;
+  enterMotion?: 'blur-in' | 'spring-up' | 'slide-left' | 'slide-right' | 'scale-pop' | 'fade';
+  tiltDeg?: number;
+  glow?: boolean;
+  layers?: MotionLayer[];
+  shapes?: VectorShape[];
+  defs?: VectorDef[];
+  viewBox?: string;
+  vectorHeight?: number;
+}
+
 export interface VisualElement {
   type:
+    | 'vector-canvas'
+    | 'motion-stage'
     | 'word-cascade'
     | 'kinetic-focus'
     | 'vector-metaphor'
@@ -116,6 +220,16 @@ export interface VisualElement {
   secondaryColor?: string;
   topText?: string;
   bottomText?: string;
+  typographyStyle?: 'blur-cascade' | 'clean-fade' | 'tracking-settle';
+  viewBox?: string;
+  defs?: VectorDef[];
+  shapes?: VectorShape[];
+  backdropGlow?: { color?: string; radius?: number; cx?: number; cy?: number; intensity?: number };
+  arrangement?: 'center-stack' | 'split-horizontal' | 'split-vertical' | 'bento-custom' | 'floating-angled';
+  deviceFrame?: 'none' | 'phone' | 'browser' | 'tablet';
+  tilt3d?: { rotateX?: number; rotateY?: number; rotateZ?: number };
+  layers?: MotionLayer[];
+  hideSubtitles?: boolean;
   metaphor?:
     | 'interlocking-rings'
     | 'decision-tree'
@@ -182,6 +296,9 @@ export interface FreeformScene {
     secondaryColor?: string;
     pattern?: 'none' | 'subtle-dots' | 'minimal-grid' | 'radial-glow';
     backdropArtwork?: string;
+    haloRings?: boolean;
+    gridSize?: number;
+    ambientOrbs?: Array<{ x?: number; y?: number; radius?: number; color?: string; opacity?: number }>;
   };
   background?: {
     css?: string;
@@ -1844,6 +1961,1034 @@ const BentoGridDisplay: React.FC<{
   );
 };
 
+const numOr = (val: unknown, fallback: number): number => {
+  const n = typeof val === 'number' ? val : Number(val);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const resolveVectorColor = (
+  token: string | undefined,
+  ctx: { accentColor: string; secondaryColor: string; textColor: string; isLight: boolean },
+  fallback = 'none'
+): string => {
+  if (!token || typeof token !== 'string') return fallback;
+  const normalized = token.trim().toLowerCase();
+  if (normalized === 'accent') return ctx.accentColor;
+  if (normalized === 'secondary') return ctx.secondaryColor;
+  if (normalized === 'ink' || normalized === 'text') return ctx.textColor;
+  if (normalized === 'muted') return ctx.isLight ? 'rgba(15,23,42,0.34)' : 'rgba(255,255,255,0.42)';
+  if (normalized === 'glass') return ctx.isLight ? 'rgba(255,255,255,0.74)' : 'rgba(255,255,255,0.12)';
+  if (normalized === 'paper') return ctx.isLight ? '#ffffff' : '#0f172a';
+  return token;
+};
+
+const renderKineticWords = (
+  text: string,
+  {
+    highlightWord,
+    revealStyle = 'blur-cascade',
+    frame,
+    fps,
+    textColor,
+    accentColor,
+    fontSize,
+    fontWeight = 600,
+    italic = false,
+    justify = 'center',
+  }: {
+    highlightWord?: string;
+    revealStyle?: 'blur-cascade' | 'mask-up' | 'tracking-settle' | 'word-pop' | 'clean-fade';
+    frame: number;
+    fps: number;
+    textColor: string;
+    accentColor: string;
+    fontSize: number;
+    fontWeight?: number;
+    italic?: boolean;
+    justify?: 'flex-start' | 'center' | 'flex-end';
+  }
+) => {
+  const words = text.split(/\s+/).filter(Boolean);
+  if (words.length === 0) return null;
+  const stepFrames = Math.max(2, Math.min(5, Math.round(24 / Math.max(2, words.length))));
+  const cleanHighlight = (highlightWord || '').replace(/[.,!?;:'"]/g, '').toLowerCase();
+
+  return (
+    <div
+      style={{
+        display: 'flex',
+        flexWrap: 'wrap',
+        justifyContent: justify,
+        alignItems: 'baseline',
+        gap: `${Math.round(fontSize * 0.14)}px ${Math.round(fontSize * 0.24)}px`,
+      }}
+    >
+      {words.map((word, idx) => {
+        const localF = Math.max(0, frame - idx * stepFrames);
+        const s = spring({ frame: localF, fps, config: { damping: 18, stiffness: 135 } });
+        const cleanWord = word.replace(/[.,!?;:'"]/g, '').toLowerCase();
+        const isHighlight = Boolean(cleanHighlight && cleanWord === cleanHighlight);
+
+        let extraTransform = `translateY(${(1 - s) * 18}px) scale(${0.96 + s * 0.04})`;
+        let filterStr = 'none';
+        let letterSpacing = '-0.03em';
+
+        if (revealStyle === 'blur-cascade') {
+          const blurPx = (1 - s) * 11;
+          filterStr = blurPx > 0.25 ? `blur(${blurPx.toFixed(1)}px)` : 'none';
+        } else if (revealStyle === 'mask-up') {
+          extraTransform = `translateY(${(1 - s) * 32}px)`;
+        } else if (revealStyle === 'tracking-settle') {
+          letterSpacing = `${((1 - s) * 0.12 - 0.03).toFixed(3)}em`;
+          extraTransform = `scale(${0.97 + s * 0.03})`;
+        } else if (revealStyle === 'word-pop') {
+          extraTransform = `scale(${0.8 + s * 0.2})`;
+        }
+
+        return (
+          <span
+            key={idx}
+            style={{
+              display: 'inline-block',
+              fontSize,
+              fontWeight: isHighlight ? Math.min(900, fontWeight + 150) : fontWeight,
+              fontStyle: italic && isHighlight ? 'italic' : 'normal',
+              lineHeight: 1.12,
+              letterSpacing,
+              color: isHighlight ? accentColor : textColor,
+              opacity: s,
+              filter: filterStr,
+              transform: extraTransform,
+            }}
+          >
+            {word}
+          </span>
+        );
+      })}
+    </div>
+  );
+};
+
+/**
+ * Procedural Animated Vector Engine — renders arbitrary bespoke SVG shapes & motion physics
+ * composed specifically for each scene without canned shape enums.
+ */
+const ProceduralVectorScene: React.FC<{
+  shapes: VectorShape[];
+  defs?: VectorDef[];
+  viewBox?: string;
+  width: number | string;
+  height: number | string;
+  textColor: string;
+  accentColor: string;
+  secondaryColor: string;
+  isLight: boolean;
+  frame: number;
+  fps: number;
+}> = ({
+  shapes = [],
+  defs = [],
+  viewBox = '0 0 800 500',
+  width,
+  height,
+  textColor,
+  accentColor,
+  secondaryColor,
+  isLight,
+  frame,
+  fps,
+}) => {
+  const scopeRaw = React.useId();
+  const scopeId = React.useMemo(() => scopeRaw.replace(/[^a-zA-Z0-9_-]/g, ''), [scopeRaw]);
+  const colorCtx = { accentColor, secondaryColor, textColor, isLight };
+
+  const rewriteGradRef = (val?: string) => {
+    if (!val) return undefined;
+    return val.replace(/url\(#([^)]+)\)/g, (_m, id) => `url(#${scopeId}_${id})`);
+  };
+
+  return (
+    <svg width={width} height={height} viewBox={viewBox} style={{ overflow: 'visible', maxWidth: '100%' }}>
+      {defs.length > 0 && (
+        <defs>
+          {defs.map((d, dIdx) => {
+            const scopedId = `${scopeId}_${d.id || `grad${dIdx}`}`;
+            if (d.type === 'radialGradient') {
+              return (
+                <radialGradient key={scopedId} id={scopedId}>
+                  {(d.stops || []).map((st, sIdx) => (
+                    <stop
+                      key={sIdx}
+                      offset={st.offset || `${sIdx * 100}%`}
+                      stopColor={resolveVectorColor(st.color, colorCtx, accentColor)}
+                      stopOpacity={st.opacity ?? 1}
+                    />
+                  ))}
+                </radialGradient>
+              );
+            }
+            return (
+              <linearGradient
+                key={scopedId}
+                id={scopedId}
+                x1={d.x1 || '0%'}
+                y1={d.y1 || '0%'}
+                x2={d.x2 || '100%'}
+                y2={d.y2 || '100%'}
+              >
+                {(d.stops || []).map((st, sIdx) => (
+                  <stop
+                    key={sIdx}
+                    offset={st.offset || `${sIdx * 100}%`}
+                    stopColor={resolveVectorColor(st.color, colorCtx, accentColor)}
+                    stopOpacity={st.opacity ?? 1}
+                  />
+                ))}
+              </linearGradient>
+            );
+          })}
+        </defs>
+      )}
+
+      {shapes.map((shape, idx) => {
+        if (!shape || !shape.kind) return null;
+        const anim = shape.animate || {};
+        const delay = numOr(anim.delay, 0);
+        const speed = numOr(anim.speed, 1);
+        const amp = numOr(anim.amplitude, 8);
+        const entryType = anim.entry || 'spring-pop';
+        const loopType = anim.loop || 'none';
+        const localF = Math.max(0, frame - delay);
+        const entryDur = Math.max(6, numOr(anim.duration, 20));
+        const enterSpring = spring({ frame: localF, fps, config: { damping: 16, stiffness: 130 } });
+        const drawProgress = interpolate(localF, [0, entryDur], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
+
+        let opacityMult = shape.opacity ?? 1;
+        let tx = 0;
+        let ty = 0;
+        let rot = 0;
+        let scl = 1;
+
+        if (entryType === 'fade') {
+          opacityMult *= drawProgress;
+        } else if (entryType === 'spring-pop' || entryType === 'scale-in') {
+          opacityMult *= enterSpring;
+          scl *= 0.8 + enterSpring * 0.2;
+        } else if (entryType === 'slide-up') {
+          opacityMult *= enterSpring;
+          ty += (1 - enterSpring) * 28;
+        } else if (entryType === 'slide-down') {
+          opacityMult *= enterSpring;
+          ty -= (1 - enterSpring) * 28;
+        } else if (entryType === 'slide-left') {
+          opacityMult *= enterSpring;
+          tx += (1 - enterSpring) * 32;
+        } else if (entryType === 'slide-right') {
+          opacityMult *= enterSpring;
+          tx -= (1 - enterSpring) * 32;
+        } else if (entryType === 'draw') {
+          opacityMult *= Math.min(1, localF / 4);
+        }
+
+        const phase = (frame * speed) / 18 + idx * 0.7;
+        if (loopType === 'float') {
+          ty += Math.sin(phase) * amp;
+        } else if (loopType === 'wave') {
+          tx += Math.cos(phase * 0.8) * (amp * 0.6);
+          ty += Math.sin(phase) * amp;
+        } else if (loopType === 'rotate') {
+          rot += frame * 1.15 * speed;
+        } else if (loopType === 'pendulum') {
+          rot += Math.sin(phase) * amp;
+        } else if (loopType === 'pulse' || loopType === 'breathe') {
+          scl *= 1 + Math.sin(phase) * (amp / 100);
+        } else if (loopType === 'orbit') {
+          const rad = numOr(anim.orbitRadius, 46);
+          const ang = numOr(anim.startAngle, idx * 1.4) + frame * 0.045 * speed;
+          tx += Math.cos(ang) * rad;
+          ty += Math.sin(ang) * rad;
+        } else if (loopType === 'tick') {
+          rot += Math.floor((frame * speed) / 15) * 15;
+        }
+
+        const originX = numOr(shape.cx ?? (shape.x !== undefined && shape.width ? shape.x + shape.width / 2 : shape.x), 400);
+        const originY = numOr(shape.cy ?? (shape.y !== undefined && shape.height ? shape.y + shape.height / 2 : shape.y), 250);
+
+        const fillRaw = rewriteGradRef(resolveVectorColor(shape.fill, colorCtx, shape.kind === 'line' || shape.kind === 'polyline' ? 'none' : 'none'));
+        const strokeRaw = rewriteGradRef(
+          resolveVectorColor(
+            shape.stroke,
+            colorCtx,
+            shape.fill && shape.fill !== 'none' ? 'none' : textColor
+          )
+        );
+
+        const filterEffects: string[] = [];
+        if (shape.shadow) {
+          const sh = typeof shape.shadow === 'object' ? shape.shadow : {};
+          filterEffects.push(
+            `drop-shadow(${numOr(sh.dx, 0)}px ${numOr(sh.dy, 14)}px ${numOr(sh.blur, 14)}px rgba(0,0,0,${numOr(sh.opacity, isLight ? 0.22 : 0.48)}))`
+          );
+        }
+        if (shape.glow) {
+          const gl = typeof shape.glow === 'object' ? shape.glow : {};
+          const glColor = resolveVectorColor(gl.color, colorCtx, accentColor);
+          filterEffects.push(`drop-shadow(0px 0px ${numOr(gl.blur, 14)}px ${glColor})`);
+        }
+
+        const dashProps: Record<string, unknown> = {};
+        if (entryType === 'draw' && loopType !== 'dash-flow') {
+          dashProps.pathLength = 1;
+          dashProps.strokeDasharray = '1';
+          dashProps.strokeDashoffset = Math.max(0, 1 - drawProgress);
+        } else if (loopType === 'dash-flow') {
+          dashProps.strokeDasharray = shape.strokeDasharray || '14 10';
+          dashProps.strokeDashoffset = -(frame * 2.4 * speed);
+        } else if (shape.strokeDasharray) {
+          dashProps.strokeDasharray = shape.strokeDasharray;
+        }
+
+        const groupTransform = `translate(${tx.toFixed(2)}, ${ty.toFixed(2)}) translate(${originX}, ${originY}) rotate(${rot.toFixed(2)}) scale(${scl.toFixed(3)}) translate(${-originX}, ${-originY})`;
+
+        const commonProps = {
+          fill: fillRaw,
+          stroke: strokeRaw,
+          strokeWidth: numOr(shape.strokeWidth, strokeRaw && strokeRaw !== 'none' ? 2.5 : 0),
+          strokeLinecap: shape.strokeLinecap || 'round',
+          opacity: opacityMult,
+          ...dashProps,
+        };
+
+        return (
+          <g key={idx} transform={groupTransform} style={filterEffects.length ? { filter: filterEffects.join(' ') } : undefined}>
+            {shape.kind === 'circle' && (
+              <circle cx={numOr(shape.cx, 400)} cy={numOr(shape.cy, 250)} r={Math.max(1, numOr(shape.r, 40))} {...commonProps} />
+            )}
+            {shape.kind === 'ellipse' && (
+              <ellipse
+                cx={numOr(shape.cx, 400)}
+                cy={numOr(shape.cy, 250)}
+                rx={Math.max(1, numOr(shape.rx, 60))}
+                ry={Math.max(1, numOr(shape.ry, 32))}
+                {...commonProps}
+              />
+            )}
+            {shape.kind === 'rect' && (
+              <rect
+                x={numOr(shape.x, 300)}
+                y={numOr(shape.y, 180)}
+                width={Math.max(1, numOr(shape.width, 160))}
+                height={Math.max(1, numOr(shape.height, 100))}
+                rx={numOr(shape.rx, 14)}
+                {...commonProps}
+              />
+            )}
+            {shape.kind === 'line' && (
+              <line
+                x1={numOr(shape.x1, 200)}
+                y1={numOr(shape.y1, 250)}
+                x2={numOr(shape.x2, 600)}
+                y2={numOr(shape.y2, 250)}
+                {...commonProps}
+              />
+            )}
+            {shape.kind === 'path' && shape.d && <path d={shape.d} {...commonProps} />}
+            {shape.kind === 'polygon' && shape.points && <polygon points={shape.points} {...commonProps} />}
+            {shape.kind === 'polyline' && shape.points && <polyline points={shape.points} {...commonProps} />}
+            {shape.kind === 'text' && shape.text && (
+              <text
+                x={numOr(shape.x ?? shape.cx, 400)}
+                y={numOr(shape.y ?? shape.cy, 250)}
+                fontSize={numOr(shape.fontSize, 26)}
+                fontWeight={numOr(shape.fontWeight, 700)}
+                textAnchor={shape.textAnchor || 'middle'}
+                fill={fillRaw && fillRaw !== 'none' ? fillRaw : textColor}
+                opacity={opacityMult}
+                fontFamily="Inter, system-ui, sans-serif"
+              >
+                {shape.text}
+              </text>
+            )}
+          </g>
+        );
+      })}
+    </svg>
+  );
+};
+
+/**
+ * Bespoke Vector Canvas Scene — renders arbitrary top/bottom kinetic framing + AI-authored procedural SVG scene.
+ */
+const VectorCanvasDisplay: React.FC<{
+  topText?: string;
+  bottomText?: string;
+  highlightWord?: string;
+  typographyStyle?: 'blur-cascade' | 'clean-fade' | 'tracking-settle';
+  shapes?: VectorShape[];
+  defs?: VectorDef[];
+  viewBox?: string;
+  backdropGlow?: { color?: string; radius?: number; cx?: number; cy?: number; intensity?: number };
+  textColor: string;
+  accentColor: string;
+  secondaryColor: string;
+  isLight: boolean;
+  isPortrait: boolean;
+  frame: number;
+  fps: number;
+}> = ({
+  topText,
+  bottomText,
+  highlightWord,
+  typographyStyle = 'blur-cascade',
+  shapes = [],
+  defs = [],
+  viewBox = '0 0 800 460',
+  backdropGlow,
+  textColor,
+  accentColor,
+  secondaryColor,
+  isLight,
+  isPortrait,
+  frame,
+  fps,
+}) => {
+  const glowColor = resolveVectorColor(backdropGlow?.color, { accentColor, secondaryColor, textColor, isLight }, accentColor);
+  const svgW = isPortrait ? 860 : 1240;
+  const svgH = isPortrait ? 640 : 540;
+
+  return (
+    <div
+      style={{
+        position: 'relative',
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: isPortrait ? 34 : 26,
+        width: '100%',
+        maxWidth: isPortrait ? 940 : 1540,
+      }}
+    >
+      {backdropGlow && (
+        <div
+          style={{
+            position: 'absolute',
+            left: `${backdropGlow.cx ?? 50}%`,
+            top: `${backdropGlow.cy ?? 50}%`,
+            width: numOr(backdropGlow.radius, isPortrait ? 580 : 720),
+            height: numOr(backdropGlow.radius, isPortrait ? 580 : 720),
+            transform: 'translate(-50%, -50%)',
+            borderRadius: '50%',
+            background: `radial-gradient(circle, ${glowColor} 0%, transparent 68%)`,
+            opacity: numOr(backdropGlow.intensity, isLight ? 0.16 : 0.28),
+            filter: 'blur(36px)',
+            pointerEvents: 'none',
+          }}
+        />
+      )}
+
+      {topText && (
+        <div style={{ maxWidth: isPortrait ? 880 : 1260, textAlign: 'center', zIndex: 2 }}>
+          {renderKineticWords(topText, {
+            highlightWord,
+            revealStyle: typographyStyle,
+            frame,
+            fps,
+            textColor,
+            accentColor,
+            fontSize: isPortrait ? 48 : 56,
+            fontWeight: 600,
+          })}
+        </div>
+      )}
+
+      <div style={{ zIndex: 2, width: '100%', display: 'flex', justifyContent: 'center' }}>
+        <ProceduralVectorScene
+          shapes={shapes}
+          defs={defs}
+          viewBox={viewBox}
+          width={svgW}
+          height={svgH}
+          textColor={textColor}
+          accentColor={accentColor}
+          secondaryColor={secondaryColor}
+          isLight={isLight}
+          frame={frame}
+          fps={fps}
+        />
+      </div>
+
+      {bottomText && (
+        <div style={{ maxWidth: isPortrait ? 880 : 1260, textAlign: 'center', zIndex: 2 }}>
+          {renderKineticWords(bottomText, {
+            highlightWord,
+            revealStyle: typographyStyle,
+            frame: Math.max(0, frame - 8),
+            fps,
+            textColor,
+            accentColor,
+            fontSize: isPortrait ? 44 : 52,
+            fontWeight: 700,
+          })}
+        </div>
+      )}
+    </div>
+  );
+};
+
+/**
+ * Freeform Motion Stage Display — composes arbitrary custom UI, telemetry, typing inputs,
+ * device frames, typography, and embedded procedural vectors per scene. Zero canned templates.
+ */
+const MotionStageDisplay: React.FC<{
+  arrangement?: 'center-stack' | 'split-horizontal' | 'split-vertical' | 'bento-custom' | 'floating-angled';
+  deviceFrame?: 'none' | 'phone' | 'browser' | 'tablet';
+  tilt3d?: { rotateX?: number; rotateY?: number; rotateZ?: number };
+  layers?: MotionLayer[];
+  textColor: string;
+  accentColor: string;
+  secondaryColor: string;
+  isLight: boolean;
+  isPortrait: boolean;
+  frame: number;
+  fps: number;
+}> = ({
+  arrangement = 'center-stack',
+  deviceFrame = 'none',
+  tilt3d,
+  layers = [],
+  textColor,
+  accentColor,
+  secondaryColor,
+  isLight,
+  isPortrait,
+  frame,
+  fps,
+}) => {
+  const stageEnter = spring({ frame, fps, config: { damping: 16, stiffness: 120 } });
+  const colorCtx = { accentColor, secondaryColor, textColor, isLight };
+
+  const renderLayer = (layer: MotionLayer, idx: number): React.ReactNode => {
+    if (!layer || !layer.kind) return null;
+    const delay = numOr(layer.delayFrames, idx * 4);
+    const localF = Math.max(0, frame - delay);
+    const s = spring({ frame: localF, fps, config: { damping: 16, stiffness: 135 } });
+    const layerAccent = resolveVectorColor(layer.accentColor, colorCtx, accentColor);
+    const motion = layer.enterMotion || 'spring-up';
+
+    let animTransform = `translateY(${(1 - s) * 24}px)`;
+    let animFilter = 'none';
+    if (motion === 'blur-in') {
+      const b = (1 - s) * 10;
+      animFilter = b > 0.25 ? `blur(${b.toFixed(1)}px)` : 'none';
+      animTransform = `scale(${0.95 + s * 0.05})`;
+    } else if (motion === 'scale-pop') {
+      animTransform = `scale(${0.86 + s * 0.14})`;
+    } else if (motion === 'slide-left') {
+      animTransform = `translateX(${(1 - s) * 40}px)`;
+    } else if (motion === 'slide-right') {
+      animTransform = `translateX(${(s - 1) * 40}px)`;
+    } else if (motion === 'fade') {
+      animTransform = 'none';
+    }
+    if (layer.tiltDeg) {
+      animTransform += ` rotate(${layer.tiltDeg}deg)`;
+    }
+
+    const baseCardBg = isLight ? 'rgba(255,255,255,0.82)' : 'rgba(15, 20, 32, 0.78)';
+    const baseBorder = isLight ? 'rgba(15,23,42,0.1)' : 'rgba(255,255,255,0.16)';
+    const wrapStyle: React.CSSProperties = {
+      opacity: s,
+      transform: animTransform,
+      filter: animFilter,
+      width: layer.width || (arrangement === 'bento-custom' ? '100%' : undefined),
+      gridColumn: layer.colSpan ? `span ${layer.colSpan}` : undefined,
+      boxSizing: 'border-box',
+    };
+
+    switch (layer.kind) {
+      case 'headline': {
+        const sizeMap = {
+          xl: isPortrait ? 66 : 84,
+          lg: isPortrait ? 52 : 64,
+          md: isPortrait ? 38 : 44,
+          sm: isPortrait ? 28 : 32,
+        };
+        const fSize = sizeMap[layer.size || 'lg'] || sizeMap.lg;
+        const justify = layer.align === 'left' ? 'flex-start' : layer.align === 'right' ? 'flex-end' : 'center';
+        return (
+          <div key={idx} style={{ ...wrapStyle, textAlign: layer.align || 'center', maxWidth: isPortrait ? 900 : 1320 }}>
+            {layer.kicker && (
+              <div
+                style={{
+                  fontSize: isPortrait ? 20 : 21,
+                  fontWeight: 700,
+                  letterSpacing: '0.1em',
+                  textTransform: 'uppercase',
+                  color: layerAccent,
+                  marginBottom: 12,
+                }}
+              >
+                {layer.kicker}
+              </div>
+            )}
+            {layer.text &&
+              renderKineticWords(layer.text, {
+                highlightWord: layer.highlightWord,
+                revealStyle: layer.revealStyle || 'blur-cascade',
+                frame: localF,
+                fps,
+                textColor,
+                accentColor: layerAccent,
+                fontSize: fSize,
+                fontWeight: layer.size === 'xl' ? 700 : 600,
+                italic: layer.italic,
+                justify,
+              })}
+            {layer.subtext && (
+              <div style={{ marginTop: 14, fontSize: isPortrait ? 24 : 26, color: textColor, opacity: 0.74, lineHeight: 1.38 }}>
+                {layer.subtext}
+              </div>
+            )}
+          </div>
+        );
+      }
+
+      case 'glass-panel':
+        return (
+          <div
+            key={idx}
+            style={{
+              ...wrapStyle,
+              background: baseCardBg,
+              border: `1.5px solid ${layer.glow ? `${layerAccent}66` : baseBorder}`,
+              boxShadow: layer.glow
+                ? `0 22px 60px rgba(0,0,0,${isLight ? 0.1 : 0.45}), 0 0 28px ${layerAccent}26`
+                : `0 18px 48px rgba(0,0,0,${isLight ? 0.08 : 0.4})`,
+              backdropFilter: 'blur(20px)',
+              borderRadius: 28,
+              padding: isPortrait ? '24px 28px' : '26px 32px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 14,
+              textAlign: 'left',
+              minWidth: isPortrait ? 320 : 360,
+            }}
+          >
+            {(layer.badge || layer.title) && (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                {layer.title && (
+                  <div style={{ fontSize: isPortrait ? 26 : 28, fontWeight: 700, color: textColor, letterSpacing: '-0.02em' }}>
+                    {layer.title}
+                  </div>
+                )}
+                {layer.badge && (
+                  <span
+                    style={{
+                      padding: '5px 12px',
+                      borderRadius: 999,
+                      background: `${layerAccent}22`,
+                      color: layerAccent,
+                      fontSize: 15,
+                      fontWeight: 700,
+                    }}
+                  >
+                    {layer.badge}
+                  </span>
+                )}
+              </div>
+            )}
+            {layer.caption && (
+              <div style={{ fontSize: isPortrait ? 20 : 21, color: textColor, opacity: 0.74, lineHeight: 1.4 }}>{layer.caption}</div>
+            )}
+            {Array.isArray(layer.shapes) && layer.shapes.length > 0 && (
+              <ProceduralVectorScene
+                shapes={layer.shapes}
+                defs={layer.defs}
+                viewBox={layer.viewBox || '0 0 400 220'}
+                width="100%"
+                height={layer.vectorHeight || 190}
+                textColor={textColor}
+                accentColor={layerAccent}
+                secondaryColor={secondaryColor}
+                isLight={isLight}
+                frame={localF}
+                fps={fps}
+              />
+            )}
+            {Array.isArray(layer.layers) && layer.layers.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                {layer.layers.map((child, cIdx) => renderLayer(child, cIdx))}
+              </div>
+            )}
+          </div>
+        );
+
+      case 'stat-bar': {
+        const target = Math.max(0, Math.min(100, numOr(layer.targetPercent, 78)));
+        const fill = interpolate(localF, [0, 28], [8, target], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
+        const variant = layer.styleVariant || 'pill-slider';
+        if (variant === 'big-kpi') {
+          return (
+            <div
+              key={idx}
+              style={{
+                ...wrapStyle,
+                padding: '24px 32px',
+                borderRadius: 26,
+                background: baseCardBg,
+                border: `1.5px solid ${baseBorder}`,
+                backdropFilter: 'blur(18px)',
+                textAlign: 'left',
+              }}
+            >
+              {layer.label && (
+                <div style={{ fontSize: 18, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: textColor, opacity: 0.65 }}>
+                  {layer.label}
+                </div>
+              )}
+              <div style={{ fontSize: isPortrait ? 52 : 62, fontWeight: 800, color: layerAccent, lineHeight: 1.1, marginTop: 8 }}>
+                {layer.valueText || `${Math.round(fill)}%`}
+              </div>
+            </div>
+          );
+        }
+        return (
+          <div
+            key={idx}
+            style={{
+              ...wrapStyle,
+              width: layer.width || (isPortrait ? 540 : 560),
+              maxWidth: '100%',
+              padding: '22px 28px',
+              borderRadius: 32,
+              background: baseCardBg,
+              border: `1.5px solid ${layerAccent}48`,
+              backdropFilter: 'blur(20px)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 14,
+              textAlign: 'left',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+              <span style={{ fontSize: 23, fontWeight: 700, color: textColor }}>{layer.label || 'Progress'}</span>
+              <span style={{ fontSize: 22, fontWeight: 700, color: layerAccent }}>{layer.valueText || `${Math.round(fill)}%`}</span>
+            </div>
+            <div style={{ width: '100%', height: 14, borderRadius: 999, background: isLight ? 'rgba(15,23,42,0.1)' : 'rgba(255,255,255,0.14)', overflow: 'hidden', padding: 2 }}>
+              <div style={{ width: `${fill}%`, height: '100%', borderRadius: 999, background: layerAccent }} />
+            </div>
+          </div>
+        );
+      }
+
+      case 'list-item':
+        return (
+          <div
+            key={idx}
+            style={{
+              ...wrapStyle,
+              width: layer.width || (isPortrait ? 560 : 580),
+              maxWidth: '100%',
+              padding: '18px 24px',
+              borderRadius: 22,
+              background: layer.activeHighlight ? `${layerAccent}22` : baseCardBg,
+              border: `1.5px solid ${layer.activeHighlight ? layerAccent : baseBorder}`,
+              boxShadow: layer.activeHighlight ? `0 0 24px ${layerAccent}33` : 'none',
+              backdropFilter: 'blur(18px)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 16,
+              textAlign: 'left',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 14, flex: 1, minWidth: 0 }}>
+              <div style={{ width: 12, height: 12, borderRadius: '50%', background: layerAccent, boxShadow: `0 0 12px ${layerAccent}`, flexShrink: 0 }} />
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: 22, fontWeight: 700, color: textColor, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {layer.title || layer.text}
+                </div>
+                {layer.subtitle && (
+                  <div style={{ fontSize: 17, color: textColor, opacity: 0.68, marginTop: 3 }}>{layer.subtitle}</div>
+                )}
+              </div>
+            </div>
+            {(layer.meta || layer.badge) && (
+              <span style={{ fontSize: 16, fontWeight: 700, color: layerAccent, flexShrink: 0 }}>{layer.badge || layer.meta}</span>
+            )}
+          </div>
+        );
+
+      case 'typing-bar': {
+        const fullText = layer.text || layer.placeholder || '';
+        const typedLen = Math.min(fullText.length, Math.max(0, Math.floor(localF * 0.9)));
+        const typedStr = fullText.slice(0, typedLen);
+        return (
+          <div
+            key={idx}
+            style={{
+              ...wrapStyle,
+              width: layer.width || (isPortrait ? 600 : 720),
+              maxWidth: '100%',
+              borderRadius: 999,
+              padding: '20px 30px',
+              background: isLight ? 'rgba(255,255,255,0.94)' : 'rgba(20, 24, 34, 0.9)',
+              border: `1.5px solid ${layerAccent}55`,
+              boxShadow: `0 18px 50px rgba(0,0,0,${isLight ? 0.1 : 0.5})`,
+              backdropFilter: 'blur(20px)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 16,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 14, minWidth: 0 }}>
+              <div style={{ width: 14, height: 14, borderRadius: '50%', background: layerAccent, flexShrink: 0 }} />
+              <span style={{ fontSize: isPortrait ? 24 : 28, fontWeight: 500, color: textColor, whiteSpace: 'nowrap', overflow: 'hidden' }}>
+                {typedStr}
+                <span style={{ opacity: Math.floor(localF / 8) % 2 === 0 ? 1 : 0, color: layerAccent }}>|</span>
+              </span>
+            </div>
+            {layer.badge && (
+              <span style={{ fontSize: 16, fontWeight: 700, padding: '6px 14px', borderRadius: 999, background: layerAccent, color: '#fff', flexShrink: 0 }}>
+                {layer.badge}
+              </span>
+            )}
+          </div>
+        );
+      }
+
+      case 'sparkline': {
+        const pts = Array.isArray(layer.points) && layer.points.length >= 2 ? layer.points : [18, 28, 24, 42, 38, 64, 58, 86];
+        const minP = Math.min(...pts);
+        const maxP = Math.max(...pts, minP + 1);
+        const coords = pts.map((v, i) => {
+          const px = 20 + (i / (pts.length - 1)) * 360;
+          const py = 120 - ((v - minP) / (maxP - minP)) * 96;
+          return `${px.toFixed(1)},${py.toFixed(1)}`;
+        });
+        const linePath = `M ${coords.join(' L ')}`;
+        const drawProg = interpolate(localF, [0, 28], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
+        const lastCoord = coords[coords.length - 1].split(',').map(Number);
+
+        return (
+          <div
+            key={idx}
+            style={{
+              ...wrapStyle,
+              padding: '22px 26px',
+              borderRadius: 26,
+              background: baseCardBg,
+              border: `1.5px solid ${baseBorder}`,
+              backdropFilter: 'blur(18px)',
+              width: layer.width || (isPortrait ? 520 : 540),
+              maxWidth: '100%',
+            }}
+          >
+            {(layer.label || layer.valueText) && (
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 10 }}>
+                <span style={{ fontSize: 19, fontWeight: 700, color: textColor, opacity: 0.78 }}>{layer.label || ''}</span>
+                <span style={{ fontSize: 22, fontWeight: 800, color: layerAccent }}>{layer.valueText || ''}</span>
+              </div>
+            )}
+            <svg viewBox="0 0 400 140" width="100%" height={130}>
+              <path
+                d={linePath}
+                fill="none"
+                stroke={layerAccent}
+                strokeWidth="4"
+                strokeLinecap="round"
+                pathLength={1}
+                strokeDasharray="1"
+                strokeDashoffset={1 - drawProg}
+              />
+              {drawProg > 0.9 && (
+                <circle cx={lastCoord[0]} cy={lastCoord[1]} r={7 + Math.sin(localF / 5) * 2} fill={layerAccent} />
+              )}
+            </svg>
+          </div>
+        );
+      }
+
+      case 'equalizer': {
+        const count = Math.min(28, Math.max(5, numOr(layer.barCount, 14)));
+        const maxH = numOr(layer.barHeight, 72);
+        return (
+          <div key={idx} style={{ ...wrapStyle, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, height: maxH + 16 }}>
+            {Array.from({ length: count }).map((_, bIdx) => {
+              const centerDist = Math.abs(bIdx - (count - 1) / 2) / ((count - 1) / 2 || 1);
+              const amp = Math.max(0.2, 1 - centerDist * 0.6);
+              const h = 12 + Math.abs(Math.sin(localF * 0.28 + bIdx * 0.72)) * maxH * amp;
+              return (
+                <div
+                  key={bIdx}
+                  style={{
+                    width: 8,
+                    height: h,
+                    borderRadius: 999,
+                    background: bIdx % 2 === 0 ? layerAccent : textColor,
+                    opacity: 0.88,
+                  }}
+                />
+              );
+            })}
+          </div>
+        );
+      }
+
+      case 'halo-orb': {
+        const oSize = numOr(layer.orbSize, isPortrait ? 190 : 210);
+        const pulse = 1 + Math.sin(localF / 12) * 0.06;
+        return (
+          <div key={idx} style={{ ...wrapStyle, position: 'relative', width: oSize, height: oSize, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <div
+              style={{
+                position: 'absolute',
+                width: oSize * 1.35 * pulse,
+                height: oSize * 1.35 * pulse,
+                borderRadius: '50%',
+                border: `1.5px solid ${layerAccent}44`,
+              }}
+            />
+            <div
+              style={{
+                width: oSize,
+                height: oSize,
+                borderRadius: '50%',
+                background: `radial-gradient(circle at 36% 32%, #ffffff 0%, ${layerAccent} 48%, #090b10 100%)`,
+                boxShadow: `0 0 ${Math.round(oSize * 0.35)}px ${layerAccent}aa`,
+                transform: `scale(${0.94 + pulse * 0.06})`,
+              }}
+            />
+          </div>
+        );
+      }
+
+      case 'inline-vector':
+        return (
+          <div key={idx} style={{ ...wrapStyle, width: layer.width || '100%', display: 'flex', justifyContent: 'center' }}>
+            <ProceduralVectorScene
+              shapes={layer.shapes || []}
+              defs={layer.defs}
+              viewBox={layer.viewBox || '0 0 600 360'}
+              width={layer.width || (isPortrait ? 720 : 640)}
+              height={layer.vectorHeight || (isPortrait ? 400 : 340)}
+              textColor={textColor}
+              accentColor={layerAccent}
+              secondaryColor={secondaryColor}
+              isLight={isLight}
+              frame={localF}
+              fps={fps}
+            />
+          </div>
+        );
+
+      default:
+        return null;
+    }
+  };
+
+  const isHorizontalSplit = arrangement === 'split-horizontal' && !isPortrait;
+  const isBento = arrangement === 'bento-custom';
+
+  const contentNode = (
+    <div
+      style={{
+        display: isBento ? 'grid' : 'flex',
+        ...(isBento
+          ? {
+              gridTemplateColumns: isPortrait ? 'repeat(2, minmax(0, 1fr))' : 'repeat(3, minmax(0, 1fr))',
+              gap: isPortrait ? 20 : 24,
+              width: '100%',
+            }
+          : {
+              flexDirection: isHorizontalSplit ? 'row' : 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: isPortrait ? 26 : isHorizontalSplit ? 48 : 28,
+              width: '100%',
+            }),
+      }}
+    >
+      {layers.map((layer, idx) => renderLayer(layer, idx))}
+    </div>
+  );
+
+  const perspectiveTransform = tilt3d
+    ? `perspective(1400px) rotateX(${numOr(tilt3d.rotateX, 0) * stageEnter}deg) rotateY(${numOr(tilt3d.rotateY, 0) * stageEnter}deg) rotateZ(${numOr(tilt3d.rotateZ, 0) * stageEnter}deg) scale(${0.92 + stageEnter * 0.08})`
+    : `scale(${0.96 + stageEnter * 0.04})`;
+
+  if (deviceFrame === 'phone') {
+    return (
+      <div
+        style={{
+          width: isPortrait ? 520 : 410,
+          padding: 16,
+          borderRadius: 54,
+          background: isLight ? 'linear-gradient(155deg, #e2e8f0, #94a3b8)' : 'linear-gradient(155deg, #334155, #090b10)',
+          boxShadow: '0 40px 100px rgba(0,0,0,0.45)',
+          transform: perspectiveTransform,
+          opacity: stageEnter,
+        }}
+      >
+        <div
+          style={{
+            borderRadius: 42,
+            background: isLight ? '#f8fafc' : '#0b0e14',
+            padding: '28px 20px 32px',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: 18,
+          }}
+        >
+          <div style={{ width: 110, height: 22, borderRadius: 999, background: isLight ? '#0f172a' : '#000000' }} />
+          {contentNode}
+        </div>
+      </div>
+    );
+  }
+
+  if (deviceFrame === 'browser') {
+    return (
+      <div
+        style={{
+          width: isPortrait ? 880 : 1240,
+          maxWidth: '100%',
+          borderRadius: 28,
+          overflow: 'hidden',
+          background: isLight ? 'rgba(255,255,255,0.92)' : 'rgba(13, 17, 26, 0.92)',
+          border: `1.5px solid ${isLight ? 'rgba(15,23,42,0.12)' : 'rgba(255,255,255,0.18)'}`,
+          boxShadow: '0 36px 96px rgba(0,0,0,0.35)',
+          transform: perspectiveTransform,
+          opacity: stageEnter,
+        }}
+      >
+        <div style={{ padding: '16px 24px', borderBottom: `1px solid ${isLight ? 'rgba(15,23,42,0.08)' : 'rgba(255,255,255,0.1)'}`, display: 'flex', alignItems: 'center', gap: 10 }}>
+          <span style={{ width: 12, height: 12, borderRadius: '50%', background: '#ef4444' }} />
+          <span style={{ width: 12, height: 12, borderRadius: '50%', background: '#f59e0b' }} />
+          <span style={{ width: 12, height: 12, borderRadius: '50%', background: '#10b981' }} />
+        </div>
+        <div style={{ padding: isPortrait ? 28 : 42 }}>{contentNode}</div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      style={{
+        width: '100%',
+        maxWidth: isPortrait ? 920 : 1440,
+        transform: perspectiveTransform,
+        opacity: stageEnter,
+      }}
+    >
+      {contentNode}
+    </div>
+  );
+};
+
 function renderElement(
   el: VisualElement,
   sceneLocalFrame: number,
@@ -1885,6 +3030,44 @@ function renderElement(
   };
 
   switch (el.type) {
+    case 'vector-canvas':
+      return (
+        <VectorCanvasDisplay
+          topText={el.topText || el.kicker}
+          bottomText={el.bottomText || el.subcontent}
+          highlightWord={el.highlightWord}
+          typographyStyle={el.typographyStyle}
+          shapes={el.shapes || []}
+          defs={el.defs}
+          viewBox={el.viewBox}
+          backdropGlow={el.backdropGlow}
+          textColor={colors.textColor}
+          accentColor={elementAccent}
+          secondaryColor={colors.secondaryColor}
+          isLight={colors.light}
+          isPortrait={isPortrait}
+          frame={localFrame}
+          fps={fps}
+        />
+      );
+
+    case 'motion-stage':
+      return (
+        <MotionStageDisplay
+          arrangement={el.arrangement}
+          deviceFrame={el.deviceFrame}
+          tilt3d={el.tilt3d}
+          layers={el.layers || []}
+          textColor={colors.textColor}
+          accentColor={elementAccent}
+          secondaryColor={colors.secondaryColor}
+          isLight={colors.light}
+          isPortrait={isPortrait}
+          frame={localFrame}
+          fps={fps}
+        />
+      );
+
     case 'kinetic-focus':
       return (
         <KineticFocusDisplay
@@ -2838,10 +4021,31 @@ const SceneLayer: React.FC<{
         <AbsoluteFill
           style={{
             backgroundImage: `linear-gradient(to right, ${colors.light ? 'rgba(0,0,0,0.07)' : 'rgba(255,255,255,0.05)'} 1px, transparent 1px), linear-gradient(to bottom, ${colors.light ? 'rgba(0,0,0,0.07)' : 'rgba(255,255,255,0.05)'} 1px, transparent 1px)`,
-            backgroundSize: '84px 84px',
+            backgroundSize: `${scene.canvas?.gridSize || 84}px ${scene.canvas?.gridSize || 84}px`,
             pointerEvents: 'none',
           }}
         />
+      )}
+      {(scene.canvas?.haloRings || scene.canvas?.mode === 'studio-light') && (
+        <AbsoluteFill
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            pointerEvents: 'none',
+          }}
+        >
+          <svg
+            width={isPortrait ? 920 : 1260}
+            height={isPortrait ? 920 : 760}
+            viewBox="0 0 800 800"
+            style={{ opacity: colors.light ? 0.36 : 0.16, transform: `scale(${1 + Math.sin(localFrame / 22) * 0.035})` }}
+          >
+            <circle cx="400" cy="400" r="190" fill="none" stroke={colors.light ? '#94a3b8' : '#ffffff'} strokeWidth="1.2" opacity="0.55" />
+            <circle cx="400" cy="400" r="290" fill="none" stroke={colors.light ? '#94a3b8' : '#ffffff'} strokeWidth="1" opacity="0.38" />
+            <circle cx="400" cy="400" r="380" fill="none" stroke={colors.light ? '#94a3b8' : '#ffffff'} strokeWidth="0.8" opacity="0.22" />
+          </svg>
+        </AbsoluteFill>
       )}
       {scene.canvas?.mode === 'obsidian-glow' && (
         <AbsoluteFill
@@ -2851,6 +4055,28 @@ const SceneLayer: React.FC<{
           }}
         />
       )}
+      {Array.isArray(scene.canvas?.ambientOrbs) && scene.canvas.ambientOrbs.map((orb, oIdx) => {
+        const orbColor = orb?.color || (oIdx % 2 === 0 ? colors.accentColor : colors.secondaryColor);
+        const radius = orb?.radius || (isPortrait ? 460 : 560);
+        return (
+          <div
+            key={oIdx}
+            style={{
+              position: 'absolute',
+              left: `${orb?.x ?? 50}%`,
+              top: `${orb?.y ?? 50}%`,
+              width: radius,
+              height: radius,
+              transform: 'translate(-50%, -50%)',
+              borderRadius: '50%',
+              background: `radial-gradient(circle, ${orbColor} 0%, transparent 70%)`,
+              opacity: orb?.opacity ?? (colors.light ? 0.12 : 0.24),
+              filter: 'blur(42px)',
+              pointerEvents: 'none',
+            }}
+          />
+        );
+      })}
       {pattern === 'subtle-dots' && (
         <AbsoluteFill
           style={{
@@ -3284,10 +4510,18 @@ export const FreeformVideoCanvas: React.FC<FreeformVideoProps> = ({
             />
           );
         }
-        // In Apple / Minimalist Motion Graphics, skip bottom subtitles if the scene itself already animates the spoken phrase!
-        const hasNativeTextHero = (activeScene.elements || []).some((el) =>
-          ['kinetic-focus', 'vector-metaphor', 'word-cascade', 'kinetic-contrast'].includes(el.type)
-        );
+        // Skip bottom duplicate subtitles if the scene itself already animates the spoken phrase cleanly!
+        const hasNativeTextHero = (activeScene.elements || []).some((el) => {
+          if (el.hideSubtitles) return true;
+          if (['kinetic-focus', 'vector-metaphor', 'word-cascade', 'kinetic-contrast'].includes(el.type)) return true;
+          if (el.type === 'vector-canvas' && (el.topText || el.bottomText)) return true;
+          if (el.type === 'motion-stage' && Array.isArray(el.layers)) {
+            return el.layers.some(
+              (l) => l.kind === 'headline' && (l.size === 'xl' || l.size === 'lg' || (l.text || '').split(/\s+/).length >= 3)
+            );
+          }
+          return false;
+        });
         if (hasNativeTextHero) return null;
         return (
           <DynamicKineticSubtitles

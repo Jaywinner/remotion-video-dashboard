@@ -310,3 +310,78 @@ test('motion-graphics plans with vector/UI elements keep clean elements without 
   assert.equal(plan.scenes[0].narrationCue, 'Master every move.');
   assert.equal(plan.scenes[1].narrationCue, 'Build instant clarity.');
 });
+
+test('motion-graphics director enforces zero-template bespoke vector-canvas and motion-stage schemas', async () => {
+  const originalFetch = globalThis.fetch;
+  let capturedSystem = '';
+  let capturedUser = '';
+  const bespokePlan = {
+    templateStyle: 'motion-graphics',
+    title: 'How Encryption Keys Work',
+    voiceoverScript: 'Your device signs every transaction locally. Zero secrets ever cross the network.',
+    scenes: [
+      {
+        narrationCue: 'Your device signs every transaction locally.',
+        canvas: { mode: 'obsidian-glow', background: '#090b10', textColor: '#ffffff', accentColor: '#10b981' },
+        elements: [
+          {
+            type: 'vector-canvas',
+            topText: 'Signed locally on device',
+            bottomText: 'Keys never leave.',
+            shapes: [
+              { kind: 'path', d: 'M180 230 L620 230', stroke: 'accent', strokeWidth: 4, animate: { entry: 'draw', loop: 'dash-flow' } },
+              { kind: 'circle', cx: 180, cy: 230, r: 28, fill: 'accent' },
+            ],
+          },
+        ],
+      },
+      {
+        narrationCue: 'Zero secrets ever cross the network.',
+        canvas: { mode: 'studio-light', background: '#f3f4f6', textColor: '#111827', accentColor: '#2563eb' },
+        elements: [
+          {
+            type: 'motion-stage',
+            arrangement: 'center-stack',
+            layers: [
+              { kind: 'headline', text: 'Zero secrets cross the wire.', highlightWord: 'Zero', revealStyle: 'blur-cascade', size: 'xl' },
+              { kind: 'sparkline', label: 'Proof latency', valueText: '4ms', points: [10, 14, 12, 8, 5, 4] },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+
+  globalThis.fetch = async (_url, options) => {
+    const body = JSON.parse(options.body);
+    capturedSystem = body.messages[0].content;
+    capturedUser = body.messages[1].content;
+    return new Response(JSON.stringify({ success: true, result: { response: JSON.stringify(bespokePlan) } }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  };
+
+  try {
+    const result = await directVideoPrompt({
+      planningProvider: 'cloudflare',
+      cloudflareAccountId: 'account-id',
+      cloudflareApiToken: 'test-token',
+      prompt: 'Explain hardware wallet signing in 15 seconds',
+      templateStyle: 'motion-graphics',
+      aspectRatio: '9:16',
+    });
+
+    assert.match(capturedSystem, /ZERO TEMPLATES/i);
+    assert.match(capturedSystem, /vector-canvas/);
+    assert.match(capturedSystem, /motion-stage/);
+    assert.match(capturedUser, /9:16/);
+    assert.equal(result.scenes[0].imagePrompt, '');
+    assert.equal(result.scenes[1].imagePrompt, '');
+    assert.equal(result.scenes[0].elements[0].type, 'vector-canvas');
+    assert.equal(result.scenes[1].elements[0].type, 'motion-stage');
+    assert.ok(result.scenes[0].visualLabel.includes('DEVICE SIGNS'));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
