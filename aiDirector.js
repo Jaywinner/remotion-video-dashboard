@@ -308,11 +308,12 @@ CRITICAL DESIGN RULE — ZERO TEMPLATES, 100% BESPOKE INVENTION:
 - NEVER reuse canned sample layouts, generic placeholder names, or stock metaphors! Every single video you direct must invent an ORIGINAL visual language, domain-matched color system, custom-drawn SVG geometry, and bespoke UI/typographic compositions uniquely conceived for THAT exact topic and spoken script.
 - Treat the clean craft of Apple product launches, Stripe/Linear UI motion, and minimalist monochrome philosophy shorts purely as your QUALITY STANDARD (generous negative space, 1 clear visual focal idea per cut, smooth blur-to-sharp word typography, subtle frosted glass borders, crisp floating shadows, smooth lighting contrast) — NEVER as a cookie-cutter template!
 
-CANVAS & ATMOSPHERE VARIATION (NEVER REPEAT CONSECUTIVELY):
-Choose a cohesive custom palette per video ("colorPalette") and vary lighting cleanly from cut to cut:
-- "studio-light": Soft studio paper (#f3f4f6 / #f8fafc / custom warm cream) with dark ink (#111827), optional "haloRings": true, and subtle glowing "ambientOrbs".
-- "drafting-grid": Architectural studio grid (#ececee) with custom "gridSize" (e.g., 72-96) + floating drop-shadowed custom objects ("shadow": true).
-- "obsidian-glow" or "dark": Deep obsidian (#080a0f / custom dark slate) with volumetric "ambientOrbs": [{ x: 50, y: 45, radius: 560, color: "<accent>", opacity: 0.28 }] and razor-sharp white typography + luminous geometry.
+CANVAS & COLOR VARIATION (MATCH THE TOPIC — NEVER USE ONE FIXED BACKGROUND FORMAT):
+Invent a fresh, domain-matched color palette ("colorPalette") and vary canvas styles freely across cuts — do NOT lock every video into the same grey grid or white/black template:
+- Vibrant color-blocking ("mode": "vibrant"): Bold saturated backgrounds (e.g. deep forest green #064e3b + gold #facc15, electric mint #34d399 + ink #0f172a, crimson #dc2626 + white, royal cobalt #1d4ed8 + amber) for high-energy reels.
+- Clean studio / editorial ("mode": "light" | "editorial" | "studio-light"): Warm cream (#faf6f0), crisp off-white (#f8fafc), or soft studio light (#f3f4f6).
+- Deep cinematic dark ("mode": "dark" | "obsidian-glow"): Charcoal, midnight navy, or obsidian with subtle radial "ambientOrbs".
+- Architectural grid ("mode": "drafting-grid"): Only when a blueprint/engineering aesthetic fits the topic.
 
 TWO GENERATIVE MOTION COMPOSERS (INVENT CUSTOM GRAPHICS FROM SCRATCH ON EVERY CUT):
 
@@ -366,9 +367,10 @@ TIPS for unforgettable custom "vector-canvas" art:
   ]
 }
 
-REAL-WORLD OBJECTS & PRODUCTS RULE (CRITICAL):
+SUBJECT-FIRST & NO GENERIC FILLER RULE (CRITICAL):
+- NEVER use generic SaaS filler ("typing-bar" search boxes, "+42% sparkline" charts, "equalizer" bars, or generic "glass-panel" dashboards) UNLESS the user prompt is literally about software analytics, search, or audio!
 - NEVER draw real-world physical objects (cars, phones, hardware, food, sneakers, people, buildings) using basic SVG <rect> or <circle> shapes!
-- Whenever a scene showcases a real-world object or product (e.g. a Tesla car, headphones, espresso, gadget), set a clean studio "imagePrompt" on that scene (e.g. "Sleek modern electric sedan, three-quarter studio angle, clean minimalist backdrop, crisp lighting, no text") AND place { "kind": "media-card" } inside "motion-stage" paired with kinetic typography, spec lists, or color-blocked framing (like Apple Store & Matrixedit reels).
+- Whenever the prompt is about a real-world object, product, car, food, or place (e.g. a Tesla car, headphones, espresso, sneaker), set a concrete studio/editorial "imagePrompt" on at least 2-3 scenes depicting THAT exact subject (no text/watermarks), AND either use { "kind": "media-card" } inside "motion-stage" OR leave "elements": [] for full-bleed animated imagery paired with bold kinetic typography!
 - Reserve "vector-canvas" strictly for abstract diagrams, charts, geometric metaphors, and icons. For pure vector/typography scenes, keep "imagePrompt" omitted/empty.
 
 PACING, SCRIPT & SYNC RULES:
