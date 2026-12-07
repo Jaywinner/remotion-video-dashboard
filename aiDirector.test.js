@@ -376,8 +376,8 @@ test('motion-graphics director enforces zero-template bespoke vector-canvas and 
     assert.match(capturedSystem, /vector-canvas/);
     assert.match(capturedSystem, /motion-stage/);
     assert.match(capturedUser, /9:16/);
-    assert.equal(result.scenes[0].imagePrompt, '');
-    assert.equal(result.scenes[1].imagePrompt, '');
+    assert.ok(result.scenes[0].imagePrompt.includes('device'));
+    assert.ok(result.scenes[1].imagePrompt.includes('secrets'));
     assert.equal(result.scenes[0].elements[0].type, 'vector-canvas');
     assert.equal(result.scenes[1].elements[0].type, 'motion-stage');
     assert.ok(result.scenes[0].visualLabel.includes('DEVICE SIGNS'));
