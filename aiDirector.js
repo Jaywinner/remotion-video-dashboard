@@ -276,13 +276,17 @@ export function ensureSceneImagePrompts(plan, sourcePrompt = '') {
       ]
         .filter(Boolean)
         .join(' ');
-      const hasVectorMotionElements =
+      const hasRichVectorCanvas =
         plan.templateStyle === 'motion-graphics' &&
         Array.isArray(scene.elements) &&
-        scene.elements.length > 0;
+        scene.elements.some(
+          (el) =>
+            (el?.type === 'vector-canvas' && Array.isArray(el.shapes) && el.shapes.length >= 4) ||
+            ['kinetic-focus', 'orb-waveform', 'vector-metaphor'].includes(el?.type)
+        );
       const imagePrompt = existingPrompt
         ? `${spokenAnchor}${existingPrompt}${context ? ` ${context}` : ''}`
-        : hasVectorMotionElements
+        : hasRichVectorCanvas
           ? ''
           : `${spokenAnchor}${cinematicStyle} ${context || `Show the specific subject and action from scene ${index + 1} of ${plan.title || 'this video'}.`} Use a distinct, concrete composition; show the actual object, component, or event being discussed rather than a generic gradient or icon. Make named parts prominent and recognizable. No text, labels, or watermarks.`;
 

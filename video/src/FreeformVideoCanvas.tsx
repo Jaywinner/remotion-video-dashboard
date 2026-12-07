@@ -2974,6 +2974,13 @@ const MotionStageDisplay: React.FC<{
   const isHorizontalSplit = arrangement === 'split-horizontal' && !isPortrait;
   const isBento = arrangement === 'bento-custom';
 
+  const effectiveLayers: MotionLayer[] = React.useMemo(() => {
+    if (!sceneImageUrl) return layers;
+    const hasMediaCard = layers.some((l) => l?.kind === 'media-card' || l?.imageUrl);
+    if (hasMediaCard) return layers;
+    return [{ kind: 'media-card', imageUrl: sceneImageUrl }, ...layers];
+  }, [layers, sceneImageUrl]);
+
   const contentNode = (
     <div
       style={{
@@ -2993,7 +3000,7 @@ const MotionStageDisplay: React.FC<{
             }),
       }}
     >
-      {layers.map((layer, idx) => renderLayer(layer, idx))}
+      {effectiveLayers.map((layer, idx) => renderLayer(layer, idx))}
     </div>
   );
 
