@@ -130,7 +130,10 @@ export interface MotionLayer {
     | 'sparkline'
     | 'equalizer'
     | 'halo-orb'
-    | 'inline-vector';
+    | 'inline-vector'
+    | 'media-card';
+  imageUrl?: string;
+  rounded?: number;
   text?: string;
   kicker?: string;
   subtext?: string;
@@ -2445,6 +2448,7 @@ const MotionStageDisplay: React.FC<{
   deviceFrame?: 'none' | 'phone' | 'browser' | 'tablet';
   tilt3d?: { rotateX?: number; rotateY?: number; rotateZ?: number };
   layers?: MotionLayer[];
+  sceneImageUrl?: string;
   textColor: string;
   accentColor: string;
   secondaryColor: string;
@@ -2457,6 +2461,7 @@ const MotionStageDisplay: React.FC<{
   deviceFrame = 'none',
   tilt3d,
   layers = [],
+  sceneImageUrl,
   textColor,
   accentColor,
   secondaryColor,
@@ -2884,6 +2889,83 @@ const MotionStageDisplay: React.FC<{
           </div>
         );
 
+      case 'media-card': {
+        const imgSrc = layer.imageUrl || sceneImageUrl;
+        if (!imgSrc) return null;
+        const slowZoom = 1 + Math.min(0.08, localF * 0.0012);
+        return (
+          <div
+            key={idx}
+            style={{
+              ...wrapStyle,
+              position: 'relative',
+              width: layer.width || (isPortrait ? 640 : 620),
+              maxWidth: '100%',
+              borderRadius: layer.rounded ?? 28,
+              overflow: 'hidden',
+              background: isLight ? '#ffffff' : '#0f172a',
+              border: `1.5px solid ${layer.glow ? `${layerAccent}66` : baseBorder}`,
+              boxShadow: `0 28px 72px rgba(0,0,0,${isLight ? 0.16 : 0.55})`,
+            }}
+          >
+            <Img
+              src={imgSrc}
+              style={{
+                width: '100%',
+                height: isPortrait ? 380 : 360,
+                objectFit: 'cover',
+                transform: `scale(${slowZoom.toFixed(3)})`,
+                display: 'block',
+              }}
+            />
+            {(layer.badge || layer.caption) && (
+              <div
+                style={{
+                  position: 'absolute',
+                  left: 18,
+                  right: 18,
+                  bottom: 16,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                }}
+              >
+                {layer.caption && (
+                  <span
+                    style={{
+                      padding: '6px 14px',
+                      borderRadius: 999,
+                      background: 'rgba(9, 11, 16, 0.72)',
+                      backdropFilter: 'blur(10px)',
+                      color: '#ffffff',
+                      fontSize: 16,
+                      fontWeight: 600,
+                    }}
+                  >
+                    {layer.caption}
+                  </span>
+                )}
+                {layer.badge && (
+                  <span
+                    style={{
+                      padding: '6px 14px',
+                      borderRadius: 999,
+                      background: layerAccent,
+                      color: '#ffffff',
+                      fontSize: 15,
+                      fontWeight: 700,
+                    }}
+                  >
+                    {layer.badge}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      }
+
       default:
         return null;
     }
@@ -2994,7 +3076,8 @@ function renderElement(
   sceneLocalFrame: number,
   fps: number,
   isPortrait: boolean,
-  colors: { light: boolean; textColor: string; accentColor: string; secondaryColor: string }
+  colors: { light: boolean; textColor: string; accentColor: string; secondaryColor: string },
+  sceneImageUrl?: string
 ) {
   const anim = el.animation || { type: 'slide-up', delayFrames: 0 };
   const localFrame = Math.max(0, sceneLocalFrame - (anim.delayFrames || 0));
@@ -3058,6 +3141,7 @@ function renderElement(
           deviceFrame={el.deviceFrame}
           tilt3d={el.tilt3d}
           layers={el.layers || []}
+          sceneImageUrl={sceneImageUrl}
           textColor={colors.textColor}
           accentColor={elementAccent}
           secondaryColor={colors.secondaryColor}
@@ -4142,7 +4226,7 @@ const SceneLayer: React.FC<{
       >
         {renderedElements.map((el, idx) => (
           <React.Fragment key={idx}>
-            {renderElement(el, localFrame, fps, isPortrait, colors)}
+            {renderElement(el, localFrame, fps, isPortrait, colors, scene.imageUrl)}
           </React.Fragment>
         ))}
       </AbsoluteFill>

@@ -361,9 +361,15 @@ TIPS for unforgettable custom "vector-canvas" art:
     { "kind": "sparkline", "label": "<Metric trend>", "valueText": "+42%", "points": [12, 18, 16, 32, 48, 76, 92] },
     { "kind": "equalizer", "barCount": 14, "barHeight": 68 },
     { "kind": "halo-orb", "orbSize": 180 },
-    { "kind": "inline-vector", "viewBox": "0 0 600 320", "shapes": [/* Custom topic-specific SVG! */] }
+    { "kind": "inline-vector", "viewBox": "0 0 600 320", "shapes": [/* Custom topic-specific SVG! */] },
+    { "kind": "media-card", "caption": "<Optional overlay>", "badge": "<Optional tag>" }
   ]
 }
+
+REAL-WORLD OBJECTS & PRODUCTS RULE (CRITICAL):
+- NEVER draw real-world physical objects (cars, phones, hardware, food, sneakers, people, buildings) using basic SVG `<rect>` or `<circle>` shapes!
+- Whenever a scene showcases a real-world object or product (e.g. a Tesla car, headphones, espresso, gadget), set a clean studio `"imagePrompt"` on that scene (e.g. "Sleek modern electric sedan, three-quarter studio angle, clean minimalist backdrop, crisp lighting, no text") AND place `{ "kind": "media-card" }` inside `"motion-stage"` paired with kinetic typography, spec lists, or color-blocked framing (like Apple Store & Matrixedit reels).
+- Reserve `"vector-canvas"` strictly for abstract diagrams, charts, geometric metaphors, and icons. For pure vector/typography scenes, keep `"imagePrompt"` omitted/empty.
 
 PACING, SCRIPT & SYNC RULES:
 - Write natural, crisp spoken narration in "voiceoverScript" (zero camera instructions).

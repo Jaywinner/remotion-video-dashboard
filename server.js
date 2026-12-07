@@ -473,6 +473,11 @@ async function runVideoJob(jobId, body, savedCheckpoint = null) {
       plan.scenes.length > 0 &&
       plan.scenes.every((s) => Array.isArray(s?.elements) && s.elements.length > 0 && !s?.imagePrompt);
 
+    const motionGraphicsNeedsImages =
+      resolvedStyle === 'motion-graphics' &&
+      Array.isArray(plan.scenes) &&
+      plan.scenes.some((s) => typeof s?.imagePrompt === 'string' && s.imagePrompt.trim().length > 0);
+
     if (isLocalRemotion) {
       updateJob(jobId, {
         stage: 'artwork',
@@ -480,7 +485,7 @@ async function runVideoJob(jobId, body, savedCheckpoint = null) {
         progress: 18,
       });
       await checkpointJob(jobId, { phase: 'voiceover', plan });
-    } else if (resolvedStyle === 'motion-graphics' && (includeAiVisuals === false || motionGraphicsHasVectorScenes)) {
+    } else if (resolvedStyle === 'motion-graphics' && !motionGraphicsNeedsImages && (includeAiVisuals === false || motionGraphicsHasVectorScenes)) {
       updateJob(jobId, {
         stage: 'artwork',
         message: 'Rendering crisp Apple-style vector geometry, UI cards & kinetic typography scenes...',
