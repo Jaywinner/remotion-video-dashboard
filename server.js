@@ -18,6 +18,7 @@ import { directVideoPrompt, ensureSceneImagePrompts } from './aiDirector.js';
 import { populatePlanMediaAssets } from './imageGenerator.js';
 import { getUnresolvedStorySceneNumbers, alignNarrationToScenes, prepareStoryPlan } from './storyMode.js';
 import { createLocalPenExplainer, synchronizePenNarration } from './remotionExplainers.js';
+import { resolveRenderScale } from './renderScale.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const VIDEO_DIR = fs.existsSync(join(__dirname, 'video')) ? join(__dirname, 'video') : join(__dirname, '..', 'video');
@@ -782,7 +783,7 @@ async function runVideoJob(jobId, body, savedCheckpoint = null) {
             imageFormat: 'jpeg',
             jpegQuality: 80,
             concurrency: cpuCount,
-            scale: quality === 'fast' ? (IS_CLOUD_LOW_MEM ? 0.67 : 0.75) : 1,
+            scale: resolveRenderScale(quality, IS_CLOUD_LOW_MEM),
             outputLocation: rawChapterLocation,
             inputProps: chapterProps,
             ...(RENDER_CHROMIUM_OPTIONS ? { chromiumOptions: RENDER_CHROMIUM_OPTIONS } : {}),
@@ -1016,7 +1017,7 @@ async function runVideoJob(jobId, body, savedCheckpoint = null) {
         imageFormat: 'jpeg',
         jpegQuality: 80,
         concurrency: cpuCount,
-        scale: quality === 'fast' ? (IS_CLOUD_LOW_MEM ? 0.67 : 0.75) : 1,
+        scale: resolveRenderScale(quality, IS_CLOUD_LOW_MEM),
         outputLocation: rawOutputLocation,
         inputProps: finalCanvasProps,
         ...(RENDER_CHROMIUM_OPTIONS ? { chromiumOptions: RENDER_CHROMIUM_OPTIONS } : {}),
